@@ -91,15 +91,17 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
 #kBar{height:12px;border:2px solid #111;border-radius:6px;background:#fff;overflow:hidden}#kBar i{display:block;height:100%;width:0;background:#111}
 #kShort{margin:12px 0 0;font-weight:600}
 .ktools{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding-top:22px}
-.ktools label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.ktools input,#kitDlg [type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--ink)}
+.ktools label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.ktools input{width:22px;height:22px;flex:none;accent-color:var(--ink)}
 #kitList h2{font-size:22px;letter-spacing:-.01em;margin:30px 0 8px;display:flex;justify-content:space-between;gap:12px}
 #kitList h2 span{flex:none;align-self:end;font-size:14px;font-weight:400;letter-spacing:0;color:var(--soft)}
-#kitList ul{list-style:none;margin:0;padding:0}
+#kitOff{margin-top:30px;border-top:1px solid var(--line)}#kitOff summary{display:list-item;padding-block:12px}
+.need .acts{display:flex;gap:14px}
+#kitView ul{list-style:none;margin:0;padding:0}
 .need{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 16px;align-items:center;padding:12px;border-bottom:1px solid var(--line)}
 .need b{display:block;line-height:1.25;overflow-wrap:anywhere}.need small{display:block;font-size:14px;color:var(--soft)}
 .need .state{font-weight:600;color:light-dark(#0b6b34,#7fd6a0)}
 .need.missing{background:light-dark(#ffe9ea,#3a1719);border-color:light-dark(#f3bfc3,#5d2529)}.need.missing .state{color:var(--alert)}
-.need.off{grid-template-columns:minmax(0,1fr) auto}.need.off b{color:var(--soft)}
+.need.off{grid-template-columns:minmax(0,1fr) auto}
 .knote{color:var(--soft);font-size:14px;max-width:720px;margin:28px 0 60px}
 @media(max-width:560px){.need{grid-template-columns:minmax(0,1fr) auto}.need:not(.off) .txt{grid-column:1/3}}
 </style>
@@ -113,6 +115,7 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
   <div class="wrap">
     <div class="ktools"><label><input id="kOnly" type="checkbox"> Afficher seulement ce qui manque</label><button id="kAdd" class="go" type="button">Ajouter un article</button></div>
     <div id="kitList"></div>
+    <details id="kitOff"><summary></summary><ul></ul></details>
     <p class="knote">La quantité d’eau (2 litres par personne et par jour) vient des consignes. Elles ne chiffrent pas les autres articles : les quantités affichées sont des suggestions, à adapter à votre foyer avec « Modifier ». Les quantités disponibles se saisissent à la main et ne sont pas liées au garde-manger.</p>
   </div>
 </div>
@@ -214,8 +217,7 @@ dialog .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
   <div class="two"><label class="field">Quantité à prévoir<input id="kRate" type="number" min="0.01" max="9999" step="any" required></label><label class="field">Unité<input id="kUnit" maxlength="30" placeholder="boîte, L, paquet" autocomplete="off"></label></div>
   <label class="field">Cette quantité est prévue<select id="kPer"><option value="fixed">pour tout le foyer</option><option value="person">par personne</option><option value="day">par jour</option><option value="both">par personne et par jour</option></select></label>
   <label class="field">Quantité disponible<input id="kHave" type="number" min="0" max="99999" step="any" required></label>
-  <label style="display:flex;gap:10px;align-items:center;min-height:44px"><input id="kActive" type="checkbox"> Nécessaire pour mon foyer</label>
-  <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="kCancel">Annuler</button><button class="plain" type="button" id="kRemove"></button></div>
+  <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="kCancel">Annuler</button><button class="plain" type="button" id="kReset">Rétablir les valeurs d’origine</button></div>
 </form></dialog>
 <dialog id="impDlg" aria-labelledby="impTitle"><form method="dialog">
   <h3 id="impTitle">Importer un garde-manger</h3><p id="impText" style="margin:0"></p>
@@ -444,7 +446,7 @@ const pantry = createLocalPantry();
    Item: { id, section, name, note, unit, rate, per, have, active, custom, updatedAt }
      rate, per  quantity needed: rate x 1 (fixed), x people (person), x days (day) or x both (both)
      have       quantity available, typed by hand for now
-     active     false when the household does not need it (never counted as missing)
+     active     false when it is not in the list (removed from the list, or only offered as an optional item)
    Only the differences from KIT are stored, so this list can be corrected later
    without touching what people entered. Never reuse or rename an id.                       */
 const KIT_SECTIONS = ['Eau et alimentation', 'Santé et hygiène', 'Énergie, lumière et communication', 'Autres'];
@@ -505,7 +507,7 @@ const createLocalKit = (KEY = 'kit') => {
     async saveSettings({ days, people }) { write({ ...read(), days, people }); },
     async saveItem(item) { return put(read(), item.id ? item : { note: '', ...item, id: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), custom: true }); },
     async adjust(id, delta) { const d = read(), x = all(d).find(x => x.id === id); if (!x) throw Error('Cet article n’est plus dans le kit.'); return put(d, { ...x, have: x.have + delta }); },
-    // Deletes an item added by hand, or puts a default item back as it was
+    // For items added by hand. Default items are saved with active: false instead.
     async removeItem(id) { const d = read(); delete d.items[id]; write(d); },
     onChange(fn) { addEventListener('storage', e => { if (e.key === KEY || e.key === null) fn(); }); }
   };
@@ -933,16 +935,16 @@ const withUnit = (n, unit) => {
 const kitState = (x, k) => { const need = needed(x, k), gap = Math.round((need - x.have) * 100) / 100; return { missing: gap > 0, text: gap > 0 ? `Il manque ${withUnit(gap, x.unit)} sur ${withUnit(need, '')}` : `Complet (${withUnit(need, x.unit)} à prévoir)` }; };
 const kitRow = (x, k) => {
   const id = esc(x.id), name = esc(x.name), note = x.note ? `<small>${esc(x.note)}</small>` : '';
-  if (!x.active) return `<li class="need off"><span class="txt"><b>${name}</b>${note}</span><button class="plain" type="button" data-kon="${id}" aria-label="J’en ai besoin : ${name}">J’en ai besoin</button></li>`;
+  if (!x.active) return `<li class="need off"><span class="txt"><b>${name}</b>${note}</span><button class="plain" type="button" data-kon="${id}" aria-label="Ajouter au kit : ${name}">Ajouter au kit</button></li>`;
   const st = kitState(x, k);
   return `<li class="need${st.missing ? ' missing' : ''}" data-need="${id}"><span class="txt"><b>${name}</b>${note}<small class="state">${esc(st.text)}</small></span>
     <span class="step"><button type="button" data-k="-1" aria-label="Retirer 1 : ${name}"${x.have > 0 ? '' : ' disabled'}>−</button><input type="number" min="0" max="99999" step="any" inputmode="decimal" value="${+x.have}" aria-label="Quantité disponible : ${name}"><button type="button" data-k="1" aria-label="Ajouter 1 : ${name}">+</button></span>
-    <button class="plain" type="button" data-kedit="${id}" aria-label="Modifier : ${name}">Modifier</button></li>`;
+    <span class="acts"><button class="plain" type="button" data-kedit="${id}" aria-label="Modifier : ${name}">Modifier</button><button class="plain" type="button" data-koff="${id}" aria-label="Retirer du kit : ${name}">Retirer</button></span></li>`;
 };
 const kitTotals = k => {
   const used = k.items.filter(x => x.active), gaps = used.filter(x => kitState(x, k).missing);
-  $('kTotal').textContent = gaps.length ? `${plural(gaps.length, 'article')} à compléter sur ${used.length}` : 'Votre kit est complet';
-  $('kBar').firstChild.style.width = (used.length ? 100 * (used.length - gaps.length) / used.length : 100) + '%';
+  $('kTotal').textContent = gaps.length ? `${plural(gaps.length, 'article')} à compléter sur ${used.length}` : used.length ? 'Votre kit est complet' : 'Votre kit est vide';
+  $('kBar').firstChild.style.width = (used.length ? 100 * (used.length - gaps.length) / used.length : 0) + '%';
   $('kShort').hidden = k.days >= 3;
   document.querySelectorAll('#kitList [data-section]').forEach(el => { const n = gaps.filter(x => x.section === el.dataset.section).length; el.textContent = n ? `${n} à compléter` : 'Complet'; });
 };
@@ -950,9 +952,13 @@ const drawKit = async () => {
   const k = await kit.get(), only = $('kOnly').checked;
   $('kDays').value = k.days; $('kPeople').value = k.people;
   $('kitList').innerHTML = KIT_SECTIONS.map(sec => {
-    const xs = k.items.filter(x => x.section === sec && (!only || x.active && kitState(x, k).missing));
-    return xs.length ? `<h2>${esc(sec)}<span data-section="${esc(sec)}"></span></h2><ul>${[...xs.filter(x => x.active), ...xs.filter(x => !x.active)].map(x => kitRow(x, k)).join('')}</ul>` : '';
-  }).join('') || '<p style="margin:28px 0">Rien ne manque.</p>';
+    const xs = k.items.filter(x => x.active && x.section === sec && (!only || kitState(x, k).missing));
+    return xs.length ? `<h2>${esc(sec)}<span data-section="${esc(sec)}"></span></h2><ul>${xs.map(x => kitRow(x, k)).join('')}</ul>` : '';
+  }).join('') || '<p style="margin:28px 0">' + (k.items.some(x => x.active) ? 'Rien ne manque.' : 'Le kit est vide.') + '</p>';
+  const off = k.items.filter(x => !x.active);
+  $('kitOff').hidden = !off.length;
+  $('kitOff').querySelector('summary').textContent = `Articles hors du kit (${off.length})`;
+  $('kitOff').querySelector('ul').innerHTML = off.map(x => kitRow(x, k)).join('');
   kitTotals(k);
 };
 // Updates one row in place, so it does not disappear while you are still tapping
@@ -961,12 +967,19 @@ const kitUpdated = async x => {
   if (el) { el.classList.toggle('missing', st.missing); el.querySelector('.state').textContent = st.text; el.querySelector('input').value = x.have; el.querySelector('[data-k="-1"]').disabled = !(x.have > 0); }
   kitTotals(k);
 };
+// A default item can be added back from the list at the bottom; one added by hand is deleted
+const leaveKit = async x => {
+  if (x.custom) await kit.removeItem(x.id); else await kit.saveItem({ ...x, active: false });
+  await drawKit();
+  toast(`${x.custom ? 'Supprimé' : 'Retiré du kit'} : ${x.name}`, async () => { await kit.saveItem(x); await drawKit(); });
+};
 const kitItem = async id => (await kit.get()).items.find(x => x.id === id);
-$('kitList').onclick = async e => {
+$('kitView').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   try {
     if (b.dataset.k) await kitUpdated(await kit.adjust(b.closest('[data-need]').dataset.need, +b.dataset.k));
     else if (b.dataset.kon) { await kit.saveItem({ ...await kitItem(b.dataset.kon), active: true }); await drawKit(); }
+    else if (b.dataset.koff) await leaveKit(await kitItem(b.dataset.koff));
     else if (b.dataset.kedit) openKit(await kitItem(b.dataset.kedit));
   } catch (err) { fail(err); }
 };
@@ -987,8 +1000,8 @@ const openKit = x => {
   kitEditing = x ?? null;
   $('kitTitle').textContent = x ? 'Modifier l’article' : 'Ajouter un article';
   $('kName').value = x?.name ?? ''; $('kSection').value = x?.section ?? 'Autres'; $('kRate').value = x?.rate ?? 1; $('kUnit').value = x?.unit ?? '';
-  $('kPer').value = x?.per ?? 'fixed'; $('kHave').value = x?.have ?? 0; $('kActive').checked = x?.active ?? true;
-  $('kRemove').hidden = !x; $('kRemove').textContent = x?.custom ? 'Supprimer' : 'Rétablir les valeurs d’origine';
+  $('kPer').value = x?.per ?? 'fixed'; $('kHave').value = x?.have ?? 0;
+  $('kReset').hidden = !x || x.custom;
   $('kitDlg').showModal();
 };
 $('kAdd').onclick = () => openKit();
@@ -996,16 +1009,15 @@ $('kCancel').onclick = () => $('kitDlg').close();
 $('kitForm').onsubmit = async e => {
   e.preventDefault();
   const name = $('kName').value.trim(); if (!name) { $('kName').value = ''; $('kName').reportValidity(); return; }
-  try { await kit.saveItem({ ...kitEditing, name, section: $('kSection').value, rate: +$('kRate').value, unit: $('kUnit').value.trim(), per: $('kPer').value, have: $('kHave').value, active: $('kActive').checked }); $('kitDlg').close(); await drawKit(); }
+  try { await kit.saveItem({ ...kitEditing, name, section: $('kSection').value, rate: +$('kRate').value, unit: $('kUnit').value.trim(), per: $('kPer').value, have: $('kHave').value, active: true }); $('kitDlg').close(); await drawKit(); }
   catch (err) { $('kitDlg').close(); fail(err); }
 };
-$('kRemove').onclick = async () => {
+$('kReset').onclick = async () => {
   const old = kitEditing; $('kitDlg').close();
   try {
-    await kit.removeItem(old.id);
-    if (!old.custom && old.have) await kit.adjust(old.id, old.have);   // restoring keeps the available quantity
+    await kit.saveItem({ ...KIT.find(x => x.id === old.id), have: old.have, active: true });   // keeps the available quantity
     await drawKit();
-    toast(old.custom ? `Supprimé : ${old.name}` : 'Valeurs d’origine rétablies', async () => { await kit.saveItem(old); await drawKit(); });
+    toast('Valeurs d’origine rétablies', async () => { await kit.saveItem(old); await drawKit(); });
   } catch (err) { fail(err); }
 };
 
