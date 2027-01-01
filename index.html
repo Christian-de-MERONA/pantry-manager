@@ -57,6 +57,8 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
 .item b{display:block;line-height:1.25;overflow-wrap:anywhere}
 .item small{font-size:14px;color:var(--soft);display:block}
 .item .none{color:var(--alert);font-weight:600}
+.backup{display:flex;flex-wrap:wrap;gap:10px;margin-top:44px;padding-block:24px 60px;border-top:1px solid var(--line)}
+.backup h3,.backup p{flex:1 0 100%;margin:0}.backup p{color:var(--soft);margin-bottom:6px}
 #pantryView .empty{padding-block:28px 60px}
 @media(max-width:760px){.filters{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.phead .acts button{padding-inline:12px}.item{grid-template-columns:56px minmax(0,1fr) auto}.item .txt{grid-column:2/4}.item .step{grid-column:2;grid-row:2;justify-self:start}.item .edit{grid-column:3;grid-row:2}}
@@ -73,7 +75,9 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
       <label class="field">Quantité restante<select id="fQty"><option value="">Toutes</option><option value="in">En stock</option><option value="low">Bientôt épuisé (1 ou 2)</option><option value="out">Épuisé</option></select></label>
       <label class="field">Trier par<select id="sort"><option value="category:1">Catégorie, A à Z</option><option value="category:-1">Catégorie, Z à A</option><option value="name:1">Nom, A à Z</option><option value="name:-1">Nom, Z à A</option><option value="quantity:1">Quantité croissante</option><option value="quantity:-1">Quantité décroissante</option><option value="createdAt:-1">Ajouts récents</option></select></label>
     </div>
-    <div id="items" style="padding-bottom:60px"></div>
+    <div id="items"></div>
+    <section class="backup"><h3>Sauvegarde</h3><p>La liste n’existe que dans ce navigateur. Exportez-la pour la conserver ou la transférer sur un autre appareil.</p>
+      <button id="export" class="ghost" type="button">Exporter en JSON</button><button id="import" class="ghost" type="button">Importer un fichier JSON</button><input id="importFile" type="file" accept=".json,application/json" hidden></section>
   </div>
 </div>
 
@@ -166,6 +170,12 @@ dialog .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
   <div class="two"><label class="field">Marque<input id="dBrand" maxlength="80" autocomplete="off"></label><label class="field">Format<input id="dSize" maxlength="40" placeholder="500 g" autocomplete="off"></label></div>
   <div class="two"><label class="field">Catégorie<input id="dCat" list="cats" maxlength="60" autocomplete="off"></label><label class="field">Quantité<input id="dQty" type="number" min="0" max="9999" step="1" required></label></div>
   <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="dCancel">Annuler</button><button class="plain" type="button" id="dRemove">Retirer du garde-manger</button></div>
+</form></dialog>
+<dialog id="impDlg" aria-labelledby="impTitle"><form method="dialog">
+  <h3 id="impTitle">Importer un garde-manger</h3><p id="impText" style="margin:0"></p>
+  <p style="margin:0"><b>Fusionner</b> ajoute les nouveaux produits. Pour ceux présents des deux côtés, la version modifiée le plus récemment est gardée ; les quantités ne sont pas additionnées.</p>
+  <p style="margin:0"><b>Tout remplacer</b> efface la liste actuelle et garde uniquement celle du fichier.</p>
+  <div class="acts"><button class="go" value="merge">Fusionner</button><button class="ghost" value="replace">Tout remplacer</button><button class="plain" value="">Annuler</button></div>
 </form></dialog>
 <datalist id="cats"></datalist>
 <div id="toast" role="status" hidden><span id="toastText"></span><button class="plain" type="button" id="undo">Annuler</button></div>
@@ -347,7 +357,18 @@ const createLocalPantry = (KEY = 'pantry') => {
     if (i < 0) items.push(saved); else items[i] = saved;
     write(items); return saved;
   };
+  // Checks an item from a file. Returns null when it cannot be used.
+  const clean = x => {
+    const text = (v, max) => typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '';
+    const date = v => typeof v === 'string' && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
+    const name = text(x?.name, 120), code = Barcode.normalise(text(x?.code, 20)), category = text(x?.category, 60) || 'Autres', image = text(x?.image, 500);
+    if (!name || !isFinite(x.quantity ?? 0)) return null;
+    const now = new Date().toISOString(), createdAt = date(x.createdAt) ?? now;
+    return { id: /^[\w-]{1,64}$/.test(x.id) ? String(x.id) : uuid(), code: Barcode.valid(code) ? code : null, name, brand: text(x.brand, 80), size: text(x.size, 40), category: RENAMED.get(category) ?? category,
+      quantity: count(x.quantity), image: /^https:\/\//.test(image) ? image : '', createdAt, updatedAt: date(x.updatedAt) ?? createdAt };
+  };
   return {
+    clean,
     async list() { return read(); },
     async get(id) { return read().find(x => x.id === id) ?? null; },
     async findByCode(code) { return read().find(x => x.code === code) ?? null; },
@@ -357,6 +378,17 @@ const createLocalPantry = (KEY = 'pantry') => {
     // A change, not a total: in SQL, "quantity = GREATEST(0, quantity + :delta)", safe with two devices.
     async adjust(id, delta) { const x = read().find(x => x.id === id); if (!x) throw Error('Ce produit n’est plus dans le garde-manger.'); return put({ ...x, quantity: x.quantity + delta }); },
     async remove(id) { write(read().filter(x => x.id !== id)); },
+    // Writes many items at once, keeping their ids and dates. Importing the same file twice changes nothing.
+    async importAll(incoming, replace = false) {
+      const items = replace ? [] : read();
+      for (const x of incoming) {
+        let i = x.code ? items.findIndex(y => y.code === x.code) : -1;
+        if (i < 0) i = items.findIndex(y => y.id === x.id);
+        if (i < 0) items.push(x);
+        else if (Date.parse(x.updatedAt) > Date.parse(items[i].updatedAt)) items[i] = { ...x, id: items[i].id };
+      }
+      write(items);
+    },
     onChange(fn) { addEventListener('storage', e => { if (e.key === KEY || e.key === null) fn(); }); }   // changes made in another tab
   };
 };
@@ -729,6 +761,46 @@ $('dlgForm').onsubmit = async e => {
 $('dRemove').onclick = async () => {
   const old = editing; $('dlg').close();
   try { await pantry.remove(old.id); await refresh(); toast(`Retiré : ${old.name}`, () => pantry.save(old)); } catch (err) { fail(err); }
+};
+
+/* ---------- Pantry: JSON export and import ---------- */
+$('export').onclick = async () => {
+  try {
+    const items = await pantry.list(), d = new Date(), two = n => String(n).padStart(2, '0');
+    if (!items.length) { toast('Rien à exporter : le garde-manger est vide.'); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'pantry-manager', version: 1, exportedAt: d.toISOString(), items }, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `garde-manger-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.json`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { fail(e); }
+};
+const readBackup = async file => {
+  if (file.size > 10e6) throw Error('Ce fichier est trop volumineux pour être un export du garde-manger.');
+  let d; try { d = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch { throw Error('Ce fichier n’est pas un JSON valide.'); }
+  if (d?.version > 1) throw Error('Ce fichier vient d’une version plus récente du site.');
+  const raw = Array.isArray(d) ? d : d?.items;
+  if (!Array.isArray(raw)) throw Error('Ce fichier n’est pas un export du garde-manger.');
+  const items = raw.map(pantry.clean).filter(Boolean);
+  if (!items.length) throw Error('Ce fichier ne contient aucun produit utilisable.');
+  return { items, skipped: raw.length - items.length };
+};
+const importBackup = async ({ items, skipped }, replace) => {
+  const before = await pantry.list();
+  await pantry.importAll(items, replace); await refresh();
+  toast(`Import terminé : ${plural((await pantry.list()).length, 'produit')} dans le garde-manger${skipped ? `, ${plural(skipped, 'ligne')} ${skipped < 2 ? 'ignorée' : 'ignorées'}` : ''}`, () => pantry.importAll(before, true));
+};
+$('import').onclick = () => $('importFile').click();
+$('importFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const data = await readBackup(file), here = await pantry.list();
+    if (!here.length) { await importBackup(data, true); return; }
+    const known = data.items.filter(x => here.some(y => y.id === x.id || (x.code && y.code === x.code))).length;
+    $('impText').textContent = `Le fichier contient ${plural(data.items.length, 'produit')}, dont ${known} déjà dans votre garde-manger (${plural(here.length, 'produit')} actuellement).${data.skipped ? ` ${plural(data.skipped, 'ligne')} illisible${data.skipped < 2 ? '' : 's'} sera ignorée.` : ''}`.replace(/s sera ignorée/, 's seront ignorées');
+    $('impDlg').returnValue = '';
+    $('impDlg').onclose = () => { const how = $('impDlg').returnValue; if (how) importBackup(data, how === 'replace').catch(fail); };
+    $('impDlg').showModal();
+  } catch (err) { fail(err); }
 };
 
 /* ---------- Start: #pantry, #scan or #<barcode> ---------- */
