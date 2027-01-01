@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock du garde-manger</title>
+<meta name="description" content="Suivez le contenu de votre garde-manger : scannez un code-barres pour ajouter un produit, puis triez, filtrez et ajustez les quantités.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#111,#f3f3f0);--soft:light-dark(#5c5c58,#b0b0a8);--line:light-dark(#dcdcd6,#383834);--yellow:#ffd500;--red:#d9121f;--alert:light-dark(#b30d18,#ff8a8f)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:1080px;margin:auto;padding-inline:max(16px,4vw)}
+h1,h2,h3{line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:clamp(28px,5vw,44px);font-weight:800;letter-spacing:-.02em}
+h3{font-size:20px;margin-bottom:10px}
+a{color:inherit}
+button,.btn{font-family:inherit;font-size:16px;font-weight:600;line-height:1.2;min-height:48px;padding:12px 20px;border:2px solid #111;border-radius:6px;background:#111;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.btn.alt,button.alt{background:transparent;color:#111}
+button.plain{background:none;border:0;color:inherit;text-decoration:underline;padding:8px 0;min-height:44px}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.bar{background:#111;color:#fff}
+.bar nav{display:flex;gap:4px}
+.bar a{color:#fff;text-decoration:none;font-weight:600;min-height:52px;padding:0 16px;display:flex;align-items:center;border-bottom:4px solid transparent}
+.bar a[aria-current]{border-color:var(--yellow)}
+.bar :focus-visible{outline-color:var(--yellow);outline-offset:-4px}
+.field{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+.field input,.field select{font:inherit;font-size:16px;width:100%;min-height:46px;padding:0 12px;border:1px solid var(--soft);border-radius:6px;background:var(--bg);color:var(--ink)}
+.go{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ghost{background:transparent;color:var(--ink);border-color:var(--ink)}
+.step{display:inline-flex;flex:none}
+.step button{width:46px;padding:0;font-size:22px;background:transparent;color:var(--ink);border:1px solid var(--soft)}
+.step button:first-child{border-radius:6px 0 0 6px}.step button:last-child{border-radius:0 6px 6px 0}
+.step button:disabled{opacity:.35;cursor:default}
+.step input{width:56px;min-height:48px;text-align:center;font:700 18px/1 system-ui,sans-serif;border:1px solid var(--soft);border-inline:0;border-radius:0;background:transparent;color:var(--ink);appearance:textfield;-moz-appearance:textfield}
+.step input::-webkit-inner-spin-button{display:none}
+</style>
+</head>
+<body>
+
+<div class="bar"><nav class="wrap" aria-label="Navigation principale"><a href="#pantry" id="navPantry">Garde-manger</a><a href="#scan" id="navScan">Scanner</a></nav></div>
+
+<style>
+.phead{background:var(--yellow);color:#111;padding-block:clamp(20px,4vw,40px)}
+.phead .wrap{display:flex;flex-wrap:wrap;gap:18px;align-items:end;justify-content:space-between}
+.phead h1{font-size:clamp(32px,6vw,52px);font-weight:800;letter-spacing:-.03em}
+.phead p{margin:8px 0 0;font-weight:600}
+.phead .acts{display:flex;flex-wrap:wrap;gap:10px}
+.filters{display:grid;grid-template-columns:2fr 1.3fr 1.2fr 1.5fr;gap:12px;padding-block:24px 8px}
+#items h2{font-size:22px;letter-spacing:-.01em;margin:28px 0 4px;display:flex;justify-content:space-between;gap:12px}
+#items h2 span{flex:none;font-size:14px;font-weight:400;letter-spacing:0;color:var(--soft);align-self:end}
+#items ul{list-style:none;margin:0;padding:0}
+.item{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto;gap:4px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.pic{width:56px;height:56px;border-radius:6px;background:#fff;border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;color:#5c5c58;font-weight:800;font-size:20px}
+.pic img{width:100%;height:100%;object-fit:contain}
+.item b{display:block;line-height:1.25;overflow-wrap:anywhere}
+.item small{font-size:14px;color:var(--soft);display:block}
+.item .none{color:var(--alert);font-weight:600}
+#pantryView .empty{padding-block:28px 60px}
+@media(max-width:760px){.filters{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.phead .acts button{padding-inline:12px}.item{grid-template-columns:56px minmax(0,1fr) auto}.item .txt{grid-column:2/4}.item .step{grid-column:2;grid-row:2;justify-self:start}.item .edit{grid-column:3;grid-row:2}}
+</style>
+<div id="pantryView">
+  <header class="phead"><div class="wrap">
+    <div><h1>Garde-manger</h1><p id="total"></p></div>
+    <div class="acts"><button id="scanNew" type="button">Scanner un produit</button><button id="byHand" class="alt" type="button">Ajouter à la main</button></div>
+  </div></header>
+  <div class="wrap">
+    <div class="filters" id="filters">
+      <label class="field">Recherche<input id="fName" type="search" autocomplete="off" placeholder="Nom ou marque"></label>
+      <label class="field">Catégorie<select id="fCat"></select></label>
+      <label class="field">Quantité restante<select id="fQty"><option value="">Toutes</option><option value="in">En stock</option><option value="low">Bientôt épuisé (1 ou 2)</option><option value="out">Épuisé</option></select></label>
+      <label class="field">Trier par<select id="sort"><option value="category:1">Catégorie, A à Z</option><option value="category:-1">Catégorie, Z à A</option><option value="name:1">Nom, A à Z</option><option value="name:-1">Nom, Z à A</option><option value="quantity:1">Quantité croissante</option><option value="quantity:-1">Quantité décroissante</option><option value="createdAt:-1">Ajouts récents</option></select></label>
+    </div>
+    <div id="items" style="padding-bottom:60px"></div>
+  </div>
+</div>
+
+<div id="scanView" hidden>
+
+<style>
+.hero{background:var(--yellow);color:#111;padding-block:clamp(20px,4vw,44px)}
+.hero h1{font-size:clamp(32px,6vw,52px);font-weight:800;letter-spacing:-.03em;margin-bottom:18px}
+.label{position:relative;background:#fff;height:clamp(200px,34vw,330px);overflow:hidden;border-radius:6px}
+.label svg,.label video{position:absolute;inset:0;width:100%;height:100%}
+.label svg{padding:20px 8px 12px}
+.label video{object-fit:cover;background:#111}
+.laser{position:absolute;left:0;right:0;top:46%;height:3px;background:var(--red);animation:sweep 2.6s ease-in-out infinite alternate}
+@keyframes sweep{from{top:30%}to{top:62%}}
+.label .tools{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
+.label .tools button{border-color:#fff}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.controls form{display:flex;flex:1 1 320px;gap:0}
+.controls input[type=text]{flex:1;font:600 18px/1 ui-monospace,Menlo,Consolas,monospace;min-height:48px;padding:0 14px;border:2px solid #111;border-right:0;border-radius:6px 0 0 6px;background:#fff;color:#111;color-scheme:light}
+.controls form button{border-radius:0 6px 6px 0}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#file:focus-visible+label{outline:3px solid var(--red);outline-offset:3px}
+.quick{display:flex;gap:10px;align-items:center;margin-top:12px;min-height:44px;cursor:pointer}.quick input{width:22px;height:22px;flex:none;accent-color:#111;color-scheme:light}
+#msg{min-height:24px;margin:12px 0 0;font-weight:600}
+</style>
+<header class="hero"><div class="wrap">
+  <h1>Scanner un produit</h1>
+  <div class="label" id="label">
+    <svg id="bars" preserveAspectRatio="none" role="img" aria-label="Aperçu du code-barres"></svg>
+    <video id="video" playsinline muted hidden></video>
+    <div class="laser"></div>
+    <div class="tools"><button id="torch" type="button" hidden>Lampe</button><button id="stop" type="button" hidden>Arrêter la caméra</button></div>
+  </div>
+  <div class="controls">
+    <button id="scan" type="button">Scanner avec la caméra</button>
+    <input id="file" type="file" accept="image/*"><label class="btn alt" for="file">Utiliser une photo</label>
+    <form id="form"><input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="20" aria-label="Numéro du code-barres" placeholder="Numéro du code"><button>Chercher</button></form>
+  </div>
+  <label class="quick"><input id="quick" type="checkbox"> Ajouter 1 au garde-manger à chaque scan et continuer à scanner</label>
+  <p id="msg" role="status" aria-live="polite"></p>
+</div></header>
+
+<style>
+main{padding-block:clamp(24px,4vw,48px)}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,260px);gap:24px;align-items:start}
+.top img{width:100%;max-height:300px;object-fit:contain;background:#fff;border-radius:6px}
+.sub{color:var(--soft);margin:8px 0 0}
+.allergy{margin:20px 0 0;padding:14px 16px;border:2px solid var(--alert);border-radius:6px;max-width:640px}
+.allergy b{color:var(--alert)}
+.scores{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:22px}
+.scores div>span{display:block;font-size:14px;color:var(--soft);margin-bottom:6px}
+.grade{display:flex;gap:4px;margin:0;padding:0;list-style:none}
+.grade li{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;color:var(--soft);font-weight:600}
+.grade li[aria-current]{background:var(--g,#111);color:var(--gi,#fff);border-color:transparent;font-weight:800}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,5vw,56px);margin-top:36px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:9px 0;border-bottom:1px solid var(--line);text-align:right;font-weight:400}
+th:first-child{text-align:left}thead th{font-size:14px;color:var(--soft)}
+tr.in th:first-child{padding-left:16px;color:var(--soft)}
+.grams{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.grams input{font:inherit;width:84px;min-height:44px;padding:0 10px;border:1px solid var(--soft);border-radius:4px;background:transparent;color:inherit}
+.facts dt{font-size:14px;color:var(--soft);margin-top:14px}.facts dd{margin:0;overflow-wrap:anywhere}
+.foot{margin-top:28px;font-size:14px;color:var(--soft)}
+details{margin-top:20px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+pre{overflow:auto;max-height:420px;padding:14px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.empty{max-width:560px}
+.stock{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:end;margin:22px 0 0;padding:16px;background:light-dark(#fff6c2,#2b2710);border-radius:6px;max-width:640px}
+.stock h3{flex:1 0 100%;margin:0}.stock .field{flex:1 1 190px;color:var(--ink)}
+.recent{border-top:1px solid var(--line);padding-block:28px 48px}
+.recent ul{list-style:none;margin:0;padding:0}
+.recent li a{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none}
+.recent li a:hover{text-decoration:underline}
+.recent li span{color:var(--soft);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;flex:none}
+@media(max-width:680px){.top,.cols{grid-template-columns:minmax(0,1fr)}.top img{max-height:220px}}
+</style>
+<main class="wrap" id="out" aria-live="polite"></main>
+<section class="wrap recent" id="recent" hidden><h3>Recherches récentes</h3><ul id="list"></ul><button class="plain" id="clear" type="button">Effacer la liste</button></section>
+</div>
+
+<style>
+dialog{width:min(480px,calc(100vw - 32px));border:0;border-radius:8px;padding:24px;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog form{display:grid;gap:14px}dialog .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+dialog .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+#toast{position:fixed;left:50%;translate:-50% 0;bottom:max(16px,env(safe-area-inset-bottom));z-index:5;background:#111;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 18px;display:flex;gap:16px;align-items:center;min-height:52px;width:max-content;max-width:calc(100vw - 32px)}
+</style>
+<dialog id="dlg" aria-labelledby="dlgTitle"><form id="dlgForm" method="dialog">
+  <h3 id="dlgTitle"></h3>
+  <label class="field">Nom<input id="dName" required maxlength="120" autocomplete="off"></label>
+  <div class="two"><label class="field">Marque<input id="dBrand" maxlength="80" autocomplete="off"></label><label class="field">Format<input id="dSize" maxlength="40" placeholder="500 g" autocomplete="off"></label></div>
+  <div class="two"><label class="field">Catégorie<input id="dCat" list="cats" maxlength="60" autocomplete="off"></label><label class="field">Quantité<input id="dQty" type="number" min="0" max="9999" step="1" required></label></div>
+  <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="dCancel">Annuler</button><button class="plain" type="button" id="dRemove">Retirer du garde-manger</button></div>
+</form></dialog>
+<datalist id="cats"></datalist>
+<div id="toast" role="status" hidden><span id="toastText"></span><button class="plain" type="button" id="undo">Annuler</button></div>
+
+<script>
+/* ---------- Barcode: check digit, drawing, decoding (EAN-13, UPC-A, EAN-8) ---------- */
+const Barcode = (() => {
+  // Run widths of each digit, in modules. The "G" set is the same widths reversed.
+  const L = ['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'].map(s => [...s].map(Number));
+  const G = L.map(w => [...w].reverse());
+  const PARITY = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+
+  const valid = c => {
+    if (!/^(\d{8}|\d{12,14})$/.test(c)) return false;
+    const d = [...c].map(Number), check = d.pop();
+    const sum = d.reverse().reduce((s, n, i) => s + n * (i % 2 ? 1 : 3), 0);
+    return (10 - sum % 10) % 10 === check;
+  };
+  const normalise = c => c.length === 12 ? '0' + c : c.length === 14 && c[0] === '0' ? c.slice(1) : c;
+
+  // Alternating run widths, starting with a bar
+  const encode = c => {
+    const runs = [1,1,1], half = c.length === 8 ? 4 : 6;
+    const body = c.length === 8 ? c : c.slice(1), par = c.length === 8 ? 'LLLL' : PARITY[c[0]];
+    for (let i = 0; i < half; i++) runs.push(...(par[i] === 'L' ? L : G)[body[i]]);
+    runs.push(1,1,1,1,1);
+    for (let i = half; i < half * 2; i++) runs.push(...L[body[i]]);
+    return runs.concat([1,1,1]);
+  };
+
+  // One line of brightness values -> run widths (sub-pixel). Even index = light, odd = dark.
+  const toRuns = line => {
+    const n = line.length, size = Math.max(6, Math.round(n / 40)), blocks = Math.ceil(n / size), lo = [], hi = [];
+    for (let b = 0; b < blocks; b++) {
+      let a = 255, z = 0;
+      for (let i = b * size; i < Math.min(n, (b + 1) * size); i++) { if (line[i] < a) a = line[i]; if (line[i] > z) z = line[i]; }
+      lo.push(a); hi.push(z);
+    }
+    const mid = lo.map((_, b) => {
+      let a = 255, z = 0;
+      for (let k = Math.max(0, b - 2); k <= Math.min(blocks - 1, b + 2); k++) { a = Math.min(a, lo[k]); z = Math.max(z, hi[k]); }
+      return z - a < 30 ? -1 : (a + z) / 2;            // flat area: treat as light
+    });
+    const runs = []; let last = 0, dark = false;
+    for (let i = 0; i < n; i++) {
+      const t = mid[Math.floor(i / size)], d = line[i] < t;
+      if (d === dark) continue;
+      const diff = i ? line[i] - line[i - 1] : 0;
+      const at = i && diff ? i - 1 + Math.min(1, Math.max(0, (t - line[i - 1]) / diff)) : i;
+      runs.push(at - last); last = at; dark = d;
+    }
+    runs.push(n - last);
+    return runs;
+  };
+
+  const digit = (r, at, module, both) => {
+    const s = r[at] + r[at+1] + r[at+2] + r[at+3];
+    if (Math.abs(s / module - 7) > 1.2) return null;
+    let best = null, err = 1.9;
+    for (const [set, name] of both ? [[L,'L'],[G,'G']] : [[L,'L']])
+      for (let d = 0; d < 10; d++) {
+        let e = 0;
+        for (let k = 0; k < 4; k++) e += Math.abs(r[at+k] * 7 / s - set[d][k]);
+        if (e < err) { err = e; best = { d, set: name }; }
+      }
+    return best;
+  };
+
+  const parse = (r, at, half) => {
+    const count = half * 8 + 11, modules = half * 14 + 11;
+    if (at + count > r.length) return null;
+    let total = 0; for (let i = 0; i < count; i++) total += r[at + i];
+    const m = total / modules;
+    if (m < .9 || r[at - 1] < 4 * m || (r[at + count] ?? 0) < 4 * m) return null;
+    const mid = at + 3 + half * 4, end = mid + 5 + half * 4;
+    for (const i of [at, at+1, at+2, mid, mid+1, mid+2, mid+3, mid+4, end, end+1, end+2])
+      if (r[i] < .35 * m || r[i] > 1.8 * m) return null;
+    let text = '', par = '';
+    for (let i = 0; i < half; i++) { const x = digit(r, at + 3 + i * 4, m, true); if (!x) return null; text += x.d; par += x.set; }
+    for (let i = 0; i < half; i++) { const x = digit(r, mid + 5 + i * 4, m, false); if (!x) return null; text += x.d; }
+    if (half === 6) { const first = PARITY.indexOf(par); if (first < 0) return null; text = first + text; }
+    else if (par !== 'LLLL') return null;
+    return valid(text) ? text : null;
+  };
+
+  const readLine = line => {
+    const r = toRuns(line);
+    for (const runs of [r, r.length % 2 ? [...r].reverse() : [0, ...[...r].reverse()]])
+      for (let at = 1; at < runs.length; at += 2) {
+        const c = parse(runs, at, 6) || parse(runs, at, 4);
+        if (c) return c;
+      }
+    return null;
+  };
+
+  // Sweep lines across the picture at several angles; a code must be read more than once.
+  const decode = ({ data, width: w, height: h }, angles = [0, 90, 12, -12, 25, -25, 45, -45, 65, -65, 78, -78]) => {
+    const grey = new Uint8Array(w * h);
+    for (let i = 0, p = 0; i < grey.length; i++, p += 4) grey[i] = (data[p] * 77 + data[p+1] * 150 + data[p+2] * 29) >> 8;
+    const votes = {}, LINES = 31;
+    for (const deg of angles) {
+      const a = deg * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a);
+      const reach = Math.abs(w * dy) + Math.abs(h * dx);
+      for (let k = 0; k < LINES; k++) {
+        const step = Math.ceil(k / 2) * (k % 2 ? 1 : -1), off = step / LINES * reach;   // centre first
+        const cx = w / 2 - dy * off, cy = h / 2 + dx * off;
+        let t0 = -1e9, t1 = 1e9;
+        for (const [c, d, max] of [[cx, dx, w - 1], [cy, dy, h - 1]]) {
+          if (Math.abs(d) < 1e-6) { if (c < 0 || c > max) t1 = -1e9; continue; }
+          const p = -c / d, q = (max - c) / d;
+          t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
+        }
+        const n = Math.floor(t1 - t0);
+        if (n < 90) continue;
+        const line = new Float32Array(n);
+        for (let i = 0; i < n; i++) {                       // bilinear sample
+          const x = Math.max(0, cx + dx * (t0 + i)), y = Math.max(0, cy + dy * (t0 + i));
+          const x0 = Math.min(w - 2, x | 0), y0 = Math.min(h - 2, y | 0), fx = x - x0, fy = y - y0, o = y0 * w + x0;
+          line[i] = (grey[o] * (1 - fx) + grey[o+1] * fx) * (1 - fy) + (grey[o+w] * (1 - fx) + grey[o+w+1] * fx) * fy;
+        }
+        const c = readLine(line);
+        if (c && (votes[c] = (votes[c] || 0) + 1) >= (c.length === 8 ? 3 : 2)) return c;
+      }
+    }
+    return null;
+  };
+  return { valid, normalise, encode, decode };
+})();
+</script>
+
+<script>
+/* ---------- Pantry storage ----------
+   The interface only uses this object, and every method returns a promise.
+   To move to a database, write another object with the same methods that calls your API,
+   then change the one line "const pantry = ..." below.
+
+   Item: { id, code, name, brand, size, category, quantity, image, createdAt, updatedAt }
+     id        UUID made on the device, so it can become the primary key
+     code      barcode as text (leading zeros matter), or null if added by hand; unique when set
+     quantity  whole number of packs, never below 0
+     dates     ISO 8601, UTC                                                                  */
+// Category names saved by the earlier English version, converted when read
+const RENAMED = new Map(Object.entries({
+  'Baby food': 'Alimentation bébé',
+  'Frozen': 'Surgelés',
+  'Oils and vinegars': 'Huiles et vinaigres',
+  'Sauces and condiments': 'Sauces et condiments',
+  'Breakfast and spreads': 'Petit-déjeuner et tartinables',
+  'Dairy and eggs': 'Produits laitiers et œufs',
+  'Snacks and sweets': 'Snacks et sucreries',
+  'Drinks': 'Boissons',
+  'Meals and soups': 'Plats préparés et soupes',
+  'Canned food': 'Conserves',
+  'Bread and bakery': 'Pains et viennoiseries',
+  'Pasta, rice and grains': 'Pâtes, riz et céréales',
+  'Meat and fish': 'Viandes et poissons',
+  'Fruit, vegetables and pulses': 'Fruits, légumes et légumineuses',
+  'Toiletries': 'Hygiène et beauté',
+  'Pet food': 'Alimentation animale',
+  'Household': 'Maison',
+  'Other': 'Autres'
+}));
+const createLocalPantry = (KEY = 'pantry') => {
+  const uuid = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
+  const count = q => Math.min(9999, Math.max(0, Math.round(+q) || 0));
+  const read = () => {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return [];
+    try { const d = JSON.parse(raw); if (Array.isArray(d.items)) return d.items.map(x => ({ ...x, category: RENAMED.get(x.category) ?? x.category })); } catch {}
+    throw Error('Impossible de lire le garde-manger enregistré. Rien n’a été modifié.');
+  };
+  const write = items => {
+    try { localStorage.setItem(KEY, JSON.stringify({ version: 1, items })); }
+    catch { throw Error('Le navigateur n’a pas pu enregistrer la modification. Son stockage est peut-être plein ou désactivé.'); }
+  };
+  const put = item => {
+    const items = read(), i = items.findIndex(x => x.id === item.id), now = new Date().toISOString();
+    const saved = { code: null, brand: '', size: '', category: 'Autres', image: '', ...item, id: item.id || uuid(), quantity: count(item.quantity), createdAt: item.createdAt || now, updatedAt: now };
+    if (i < 0) items.push(saved); else items[i] = saved;
+    write(items); return saved;
+  };
+  return {
+    async list() { return read(); },
+    async get(id) { return read().find(x => x.id === id) ?? null; },
+    async findByCode(code) { return read().find(x => x.code === code) ?? null; },
+    async save(item) { return put(item); },
+    // Adds stock. A barcode already in the pantry gains quantity and keeps its own name and category.
+    async add(item, n = 1) { const old = item.code && read().find(x => x.code === item.code); return put(old ? { ...old, quantity: old.quantity + n } : { ...item, quantity: n }); },
+    // A change, not a total: in SQL, "quantity = GREATEST(0, quantity + :delta)", safe with two devices.
+    async adjust(id, delta) { const x = read().find(x => x.id === id); if (!x) throw Error('Ce produit n’est plus dans le garde-manger.'); return put({ ...x, quantity: x.quantity + delta }); },
+    async remove(id) { write(read().filter(x => x.id !== id)); },
+    onChange(fn) { addEventListener('storage', e => { if (e.key === KEY || e.key === null) fn(); }); }   // changes made in another tab
+  };
+};
+const pantry = createLocalPantry();
+
+/* ---------- Pantry category from Open Food Facts tags: first match wins ---------- */
+const CATEGORIES = [
+  ['Alimentation bébé', /^baby-/],
+  ['Surgelés', /^frozen-/],
+  ['Huiles et vinaigres', /^(vegetable-oils|olive-oils|vinegars)$/],
+  ['Sauces et condiments', /^(sauces|condiments|spices|salts|dips|pestos|mustards)$/],
+  ['Petit-déjeuner et tartinables', /^(breakfast-cereals|sweet-spreads|jams|honeys|nut-butters)$/],
+  ['Produits laitiers et œufs', /^(dairies|milks|cheeses|yogurts|butters|creams|eggs)$/],
+  ['Snacks et sucreries', /^(snacks|sweet-snacks|salty-snacks|biscuits-and-cakes|chocolates|confectioneries|desserts)$/],
+  ['Boissons', /^(beverages|waters|sodas|coffees|teas|hot-beverages|alcoholic-beverages|juices-and-nectars|plant-based-milk-alternatives)$/],
+  ['Plats préparés et soupes', /^(meals|soups|pizzas|sandwiches)$/],
+  ['Conserves', /^canned-/],
+  ['Pains et viennoiseries', /^(breads|bakery-products|viennoiseries)$/],
+  ['Pâtes, riz et céréales', /^(pastas|rices|cereal-grains|flours|couscous|quinoa|cereals-and-their-products)$/],
+  ['Viandes et poissons', /^(meats|meats-and-their-products|seafood|fishes|fishes-and-their-products)$/],
+  ['Fruits, légumes et légumineuses', /^(fruits-and-vegetables-based-foods|vegetables-based-foods|fruits-based-foods|vegetables|fruits|legumes|legumes-and-their-products|nuts|nuts-and-their-products)$/]
+];
+const categoryOf = p => {
+  const other = { beauty: 'Hygiène et beauté', petfood: 'Alimentation animale', product: 'Maison' }[p?.product_type];
+  if (other) return other;
+  const tags = (Array.isArray(p?.categories_tags) ? p.categories_tags : []).map(t => String(t).replace(/^en:/, ''));
+  return CATEGORIES.find(([, re]) => tags.some(t => re.test(t)))?.[0] ?? 'Autres';
+};
+</script>
+
+<script>
+{
+/* ---------- Settings: set APP to your own name and contact address ---------- */
+const APP = 'PantryStock/1.0';
+const HOST = 'https://world.openfoodfacts.org';
+const FIELDS = 'code,product_type,product_name,product_name_fr,generic_name,generic_name_fr,brands,quantity,ingredients_text,ingredients_text_fr,allergens_tags,traces_tags,nutriments,nutriscore_grade,nova_group,image_front_url,labels_tags,labels_tags_fr,categories_tags,categories_tags_fr,origins,manufacturing_places,last_modified_t';
+const EXAMPLE = '8076809513753', DAY = 864e5;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const say = t => { $('msg').textContent = t; };
+const names = tags => (Array.isArray(tags) ? tags : []).map(t => { const s = String(t).replace(/^[a-z]{2}:/, '').replace(/-/g, ' '); return s[0]?.toUpperCase() + s.slice(1); }).join(', ');
+
+// The 14 allergens that EU labels must declare, plus tags seen without a translation
+const ALLERGENS = { gluten:'gluten', crustaceans:'crustacés', eggs:'œufs', fish:'poisson', peanuts:'arachides', soybeans:'soja', milk:'lait', nuts:'fruits à coque', celery:'céleri', mustard:'moutarde', 'sesame-seeds':'graines de sésame', 'sulphur-dioxide-and-sulphites':'sulfites', lupin:'lupin', molluscs:'mollusques' };
+const allergenNames = tags => (Array.isArray(tags) ? tags : []).filter(t => t !== 'en:none').map(t => ALLERGENS[String(t).replace(/^en:/, '')] ?? names([t])).join(', ');
+
+/* ---------- Barcode picture ---------- */
+const draw = code => {
+  const ean8 = code.length === 8, runs = Barcode.encode(code), total = runs.reduce((a, b) => a + b);
+  let x = ean8 ? 6 : 12, svg = '', i = 0;
+  const guard = new Set(ean8 ? [0,2,20,22,40,42] : [0,2,28,30,56,58]);
+  for (const w of runs) { if (i % 2 === 0) svg += `<rect x="${x}" y="0" width="${w}" height="${guard.has(i) ? 100 : 92}"/>`; x += w; i++; }
+  $('bars').setAttribute('viewBox', `0 0 ${total + (ean8 ? 12 : 20)} 100`);
+  $('bars').setAttribute('shape-rendering', 'crispEdges');
+  $('bars').setAttribute('aria-label', 'Code-barres ' + code);
+  $('bars').innerHTML = svg;
+};
+
+/* ---------- Data ---------- */
+// v3.4 is pinned because v3.5 changed the nutrition structure. v2 is the fallback.
+const fetchProduct = async code => {
+  let lastError;
+  for (const v of ['v3.4', 'v2']) {
+    let res, body;
+    try {
+      res = await fetch(`${HOST}/api/${v}/product/${code}.json?product_type=all&lc=fr&fields=${FIELDS}&app_name=${encodeURIComponent(APP)}`, { signal: AbortSignal.timeout?.(12000) });
+    } catch (e) { lastError = Error('Open Food Facts est injoignable. Vérifiez votre connexion et réessayez.'); continue; }
+    if (res.status === 429 || res.status === 503) throw Error('Open Food Facts limite les requêtes. Attendez une minute, puis réessayez.');
+    try { body = await res.json(); } catch { body = null; }
+    if (body?.product && Object.keys(body.product).some(k => k !== 'code')) return body.product;
+    if (res.status === 404 || body?.status === 0 || body?.result?.id === 'product_not_found') return null;
+    lastError = Error('Réponse inattendue d’Open Food Facts. Réessayez plus tard.');
+  }
+  throw lastError;
+};
+
+// Cached for 7 days. Returns null when the database has no entry.
+const getProduct = async code => {
+  const hit = store.get('products-fr', {})[code];
+  if (hit && Date.now() - hit.at < 7 * DAY) return hit.product;
+  const product = await fetchProduct(code);
+  if (product) store.set('products-fr', Object.fromEntries(Object.entries({ ...store.get('products-fr', {}), [code]: { at: Date.now(), product } }).sort((a, b) => b[1].at - a[1].at).slice(0, 30)));
+  return product;
+};
+
+let current = 0;
+const lookup = async raw => {
+  const code = Barcode.normalise(String(raw).replace(/\D/g, ''));
+  $('code').value = code || raw;
+  if (!Barcode.valid(code)) { say(/^(\d{8}|\d{12,14})$/.test(code) ? 'La clé de contrôle ne correspond pas. Un des chiffres est sans doute faux.' : 'Saisissez les 8, 12 ou 13 chiffres imprimés sous les barres.'); return; }
+  const mine = ++current;
+  if (code.length !== 14) draw(code);
+  if (location.hash !== '#' + code) history.replaceState(null, '', '#' + code);
+  say('Recherche de ' + code + '…'); $('out').innerHTML = '';
+  try {
+    const product = await getProduct(code);
+    if (mine !== current) return;
+    say('');
+    if (product) { render(product, code); remember(code, product); } else missing(code);
+    await showStock(code, product);
+  } catch (e) {
+    if (mine !== current) return;
+    say(e.message); $('out').innerHTML = '<div id="stock"></div>'; showStock(code, null).catch(() => {});   // still possible to add it by hand
+  }
+};
+
+/* ---------- Result ---------- */
+const nameOf = p => p.product_name_fr || p.product_name || p.generic_name_fr || p.generic_name || 'Produit sans nom';
+const COLORS = { a:['#00803d','#fff'], b:['#85bb2f','#111'], c:['#fecb02','#111'], d:['#ee8100','#111'], e:['#d9230f','#fff'] };
+const scale = (items, on, color) => `<ol class="grade">${items.map(i => `<li${String(i) === String(on) ? ` aria-current="true"${color ? ` style="--g:${color[0]};--gi:${color[1]}"` : ''}` : ''}>${String(i).toUpperCase()}</li>`).join('')}</ol>`;
+const NOVA = { 1:'peu ou pas transformé', 2:'ingrédient culinaire transformé', 3:'transformé', 4:'ultra-transformé' };
+const ROWS = [['energy-kcal','Énergie','kcal'],['fat','Matières grasses','g'],['saturated-fat','dont acides gras saturés','g',1],['carbohydrates','Glucides','g'],['sugars','dont sucres','g',1],['fiber','Fibres','g'],['proteins','Protéines','g'],['salt','Sel','g']];
+const num = (v, u) => v.toLocaleString('fr-FR', { maximumFractionDigits: u === 'kcal' ? 0 : v < 1 ? 2 : 1 }) + ' ' + u;
+
+const render = (p, code) => {
+  const n = p.nutriments || {}, grade = String(p.nutriscore_grade || '').toLowerCase(), nova = +p.nova_group;
+  const rows = ROWS.map(r => [...r.slice(0, 3), r[3], n[r[0] + '_100g']]).filter(r => r[4] !== undefined && r[4] !== '' && isFinite(r[4]));
+  const allergens = allergenNames(p.allergens_tags), traces = allergenNames(p.traces_tags), ingredients = p.ingredients_text_fr || p.ingredients_text;
+  const food = !p.product_type || p.product_type === 'food' || p.product_type === 'petfood';
+  const img = /^https:\/\//.test(p.image_front_url || '') ? p.image_front_url : '';
+  const facts = [['Code-barres', code], ['Labels', names(p.labels_tags_fr || p.labels_tags)], ['Catégories', names(p.categories_tags_fr || p.categories_tags)], ['Origine des ingrédients', p.origins], ['Lieu de fabrication', p.manufacturing_places]].filter(f => f[1]);
+  $('out').innerHTML = `
+    <div class="top"><div>
+      <h2>${esc(nameOf(p))}</h2>
+      <p class="sub">${esc([p.brands, p.quantity].filter(Boolean).join(', '))}</p>
+      <div id="stock"></div>
+      ${food ? `<p class="allergy">${allergens ? `<b>Contient : ${esc(allergens)}</b>` : '<b>Aucun allergène renseigné.</b> Cela ne veut pas dire qu’il n’y en a pas.'}${traces ? `<br>Traces possibles : ${esc(traces)}` : ''}<br>Vérifiez toujours l’emballage.</p>` : ''}
+      <div class="scores">
+        ${COLORS[grade] ? `<div><span>Nutri-Score</span>${scale(['a','b','c','d','e'], grade, COLORS[grade])}</div>` : ''}
+        ${NOVA[nova] ? `<div><span>Transformation (NOVA) : ${NOVA[nova]}</span>${scale([1,2,3,4], nova, ['var(--ink)','var(--bg)'])}</div>` : ''}
+      </div></div>
+      ${img ? `<img src="${esc(img)}" alt="Face avant de l’emballage" referrerpolicy="no-referrer">` : ''}
+    </div>
+    <div class="cols">
+      <div><h3>Ingrédients</h3><p>${ingredients ? esc(ingredients) : 'Non renseignés pour ce produit.'}</p>
+        <dl class="facts">${facts.map(f => `<dt>${f[0]}</dt><dd>${esc(f[1])}</dd>`).join('')}</dl></div>
+      ${rows.length ? `<div><h3>Nutrition</h3>
+        <div class="grams"><label for="grams">Votre portion</label><input id="grams" type="number" min="1" max="5000" value="${+store.get('grams', 50) || 50}"> g</div>
+        <table><thead><tr><th scope="col">Élément</th><th scope="col">Pour 100 g</th><th scope="col">Portion</th></tr></thead><tbody>
+        ${rows.map(r => `<tr${r[3] ? ' class="in"' : ''}><th scope="row">${r[1]}</th><td>${num(+r[4], r[2])}</td><td data-v="${+r[4]}" data-u="${r[2]}"></td></tr>`).join('')}
+        </tbody></table></div>` : ''}
+    </div>
+    <p class="foot">Données : <a href="https://world-fr.openfoodfacts.org/product/${code}" target="_blank" rel="noopener">Open Food Facts</a>, saisies par des bénévoles (licence ODbL ; photos CC BY-SA).${p.last_modified_t ? ' Dernière modification le ' + new Date(p.last_modified_t * 1000).toLocaleDateString('fr-FR') + '.' : ''}</p>
+    <details><summary>Données brutes</summary><pre>${esc(JSON.stringify(p, null, 2))}</pre></details>`;
+  const g = $('grams');
+  if (g) {
+    const portion = () => { const v = +g.value; document.querySelectorAll('[data-v]').forEach(td => { td.textContent = v > 0 ? num(td.dataset.v * v / 100, td.dataset.u) : ''; }); };
+    g.oninput = () => { portion(); if (+g.value > 0) store.set('grams', +g.value); }; portion();
+  }
+};
+const missing = code => { $('out').innerHTML = `<div class="empty"><h2>Produit introuvable</h2><p>Open Food Facts n’a pas de fiche pour ${code}, mais vous pouvez quand même l’ajouter au garde-manger ci-dessous. La base couvre surtout l’alimentation, avec quelques cosmétiques, aliments pour animaux et produits ménagers.</p><p><a href="https://world-fr.openfoodfacts.org/cgi/product.pl?type=add&amp;code=${code}" target="_blank" rel="noopener">Ajouter ce produit à Open Food Facts</a></p><div id="stock"></div></div>`; };
+
+/* ---------- Recent lookups ---------- */
+const showRecent = () => { const r = store.get('recent', []); $('recent').hidden = !r.length; $('list').innerHTML = r.map(x => `<li><a href="#${esc(x.code)}">${esc(x.name)}<span>${esc(x.code)}</span></a></li>`).join(''); };
+const remember = (code, p) => { store.set('recent', [{ code, name: nameOf(p) }, ...store.get('recent', []).filter(x => x.code !== code)].slice(0, 12)); showRecent(); };
+$('clear').onclick = () => { store.set('recent', []); store.set('products-fr', {}); showRecent(); };
+
+/* ---------- Reading pictures ---------- */
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+let native = null;
+(async () => { try { const f = await BarcodeDetector.getSupportedFormats(), want = ['ean_13','ean_8','upc_a'].filter(x => f.includes(x)); if (want.includes('ean_13')) native = new BarcodeDetector({ formats: want }); } catch {} })();
+const read = async (src, w, h, max, angles) => {
+  const s = Math.min(1, max / Math.max(w, h));
+  canvas.width = Math.round(w * s); canvas.height = Math.round(h * s);
+  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+  if (native) try { for (const r of await native.detect(canvas)) if (Barcode.valid(r.rawValue)) return r.rawValue; } catch { native = null; }
+  return Barcode.decode(ctx.getImageData(0, 0, canvas.width, canvas.height), angles);
+};
+
+const readFile = async file => {
+  if (!file) return;
+  stop(); say('Lecture de la photo…');
+  const url = URL.createObjectURL(file), img = new Image();
+  try {
+    img.src = url; await img.decode();
+    let code = null;
+    for (const max of [1600, 900, 3000]) { code = await read(img, img.naturalWidth, img.naturalHeight, max); if (code) break; }
+    if (code) lookup(code); else say('Aucun code-barres trouvé. Essayez une photo plus nette et plus proche, ou saisissez les chiffres.');
+  } catch { say('Ce fichier n’a pas pu être ouvert comme image.'); }
+  URL.revokeObjectURL(url);
+};
+$('file').onchange = e => { readFile(e.target.files[0]); e.target.value = ''; };
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); readFile(e.dataTransfer.files[0]); });
+addEventListener('paste', e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/')); if (f) readFile(f); });
+
+/* ---------- Camera ---------- */
+let stream = null, session = 0;
+const video = $('video');
+const stop = () => {
+  session++; stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null;
+  video.hidden = $('stop').hidden = $('torch').hidden = true; $('bars').style.display = ''; $('scan').disabled = false;
+};
+const start = async () => {
+  if (!navigator.mediaDevices?.getUserMedia) { say('La caméra nécessite une adresse https:// (ou localhost). Vous pouvez quand même utiliser une photo.'); return; }
+  stop(); const mine = session; $('scan').disabled = true; say('Démarrage de la caméra…');
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (mine !== session) { s.getTracks().forEach(t => t.stop()); return; }
+    stream = s; video.srcObject = s; video.hidden = $('stop').hidden = false; $('bars').style.display = 'none';
+    await video.play();
+    const track = s.getVideoTracks()[0], can = track.getCapabilities?.() || {};
+    if (can.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    if (can.torch) { let on = false; $('torch').hidden = false; $('torch').onclick = () => track.applyConstraints({ advanced: [{ torch: on = !on }] }).catch(() => {}); }
+    say('Placez le code-barres sous la ligne rouge.');
+    let frame = 0, seen = { code: '', at: 0 };
+    const loop = async () => {
+      if (mine !== session) return;
+      if (video.readyState >= 2) {
+        const tilt = [[0, 90], [12, -12], [25, -25], [45, -45]][frame++ % 4];
+        const code = await read(video, video.videoWidth, video.videoHeight, 1280, frame % 2 ? [0, 90] : tilt);
+        if (mine !== session) return;
+        if (code && !$('quick').checked) { navigator.vibrate?.(80); stop(); lookup(code); return; }
+        if (code) {
+          // The same pack only counts again after 3 seconds out of view
+          if (code !== seen.code || Date.now() - seen.at > 3000) { navigator.vibrate?.(80); if (!await quickAdd(code, mine)) return; }
+          seen = { code, at: Date.now() };
+        }
+      }
+      setTimeout(loop, 90);
+    };
+    loop();
+  } catch (e) {
+    if (mine !== session) return;
+    stop();
+    say(e.name === 'NotAllowedError' ? 'L’accès à la caméra a été refusé. Autorisez-le dans le navigateur, ou utilisez une photo.' : e.name === 'NotFoundError' ? 'Aucune caméra trouvée. Utilisez une photo ou saisissez les chiffres.' : 'La caméra n’a pas pu démarrer. Utilisez plutôt une photo.');
+  }
+};
+const quickAdd = async (raw, mine) => {
+  const code = Barcode.normalise(raw);
+  try {
+    let item = await pantry.findByCode(code), product = null;
+    if (!item) { say('Recherche de ' + code + '…'); product = await getProduct(code); }
+    if (mine !== session) return false;
+    if (!item && !product) { stop(); lookup(code); return false; }
+    item = await pantry.add(item || toItem(code, product), 1);
+    say(`${item.name} : ${item.quantity} dans le garde-manger. Scannez le suivant.`);
+    toast(`1 ajouté : ${item.name}`, () => item.quantity === 1 && product ? pantry.remove(item.id) : pantry.adjust(item.id, -1));
+  } catch (e) { say(e.message); }
+  return true;
+};
+$('quick').checked = store.get('quick', false);
+$('quick').onchange = e => store.set('quick', e.target.checked);
+$('scan').onclick = start;
+$('stop').onclick = () => { stop(); say(''); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && stream) { stop(); say(''); } });
+
+/* ---------- Pantry: shared pieces ---------- */
+const toItem = (code, p) => ({ code, name: nameOf(p), brand: p.brands || '', size: p.quantity || '', category: categoryOf(p), image: /^https:\/\//.test(p.image_front_url || '') ? p.image_front_url : '' });
+const stepper = x => `<span class="step" data-id="${esc(x.id)}"><button type="button" data-d="-1" aria-label="Retirer 1 : ${esc(x.name)}"${x.quantity ? '' : ' disabled'}>−</button><input type="number" min="0" max="9999" step="1" inputmode="numeric" value="${+x.quantity}" aria-label="Quantité : ${esc(x.name)}"><button type="button" data-d="1" aria-label="Ajouter 1 : ${esc(x.name)}">+</button></span>`;
+const fail = e => toast(e.message);
+let toastTimer;
+const toast = (text, undo) => {
+  clearTimeout(toastTimer);
+  $('toastText').textContent = text; $('undo').hidden = !undo; $('toast').hidden = false;
+  $('undo').onclick = async () => { $('toast').hidden = true; try { await undo(); say(''); await refresh(); } catch (e) { fail(e); } };
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 7000);
+};
+
+// Steppers work the same in the list and on a product page. The row stays where it is
+// while you tap, even if the sort or filter would move it; the next redraw places it.
+const showQuantity = x => {
+  document.querySelectorAll(`.step[data-id="${CSS.escape(x.id)}"]`).forEach(el => {
+    el.querySelector('input').value = x.quantity; el.querySelector('[data-d="-1"]').disabled = !x.quantity;
+    const none = el.closest('.item')?.querySelector('.none'); if (none) none.hidden = !!x.quantity;
+  });
+  return totals();
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.step [data-d]'); if (!b) return;
+  try { await showQuantity(await pantry.adjust(b.parentNode.dataset.id, +b.dataset.d)); } catch (err) { fail(err); }
+});
+document.addEventListener('change', async e => {
+  const step = e.target.closest('.step'); if (!step) return;
+  try {
+    const x = await pantry.get(step.dataset.id); if (!x) return;
+    await showQuantity(e.target.value.trim() === '' ? x : await pantry.save({ ...x, quantity: e.target.value }));
+  } catch (err) { fail(err); }
+});
+
+/* ---------- Pantry: panel on a product page ---------- */
+let shown = null;
+const showStock = async (code, product) => {
+  shown = { code, product };
+  const x = await pantry.findByCode(code), el = $('stock');
+  if (!el || shown.code !== code) return;
+  await fillCategories();
+  el.innerHTML = x
+    ? `<div class="stock"><h3>Dans votre garde-manger${product ? '' : ' : ' + esc(x.name)}</h3>${stepper(x)}<button class="ghost" type="button" data-edit="${esc(x.id)}">Modifier</button></div>`
+    : `<form class="stock"><h3>Ajouter au garde-manger</h3>${product ? '' : '<label class="field">Nom<input id="sName" required maxlength="120" autocomplete="off"></label>'}
+       <label class="field">Catégorie<input id="sCat" list="cats" maxlength="60" autocomplete="off" value="${esc(product ? categoryOf(product) : '')}"></label>
+       <label class="field" style="flex:0 1 96px">Quantité<input id="sQty" type="number" min="1" max="9999" step="1" value="1" required></label><button class="go">Ajouter</button></form>`;
+  const form = el.querySelector('form');
+  if (form) form.onsubmit = async e => {
+    e.preventDefault();
+    const base = product ? toItem(code, product) : { code, name: $('sName').value.trim() };
+    if (!base.name) return;
+    try {
+      const item = await pantry.add({ ...base, category: $('sCat').value.trim() || 'Autres' }, Math.max(1, +$('sQty').value));
+      toast(`Ajouté au garde-manger : ${item.name}`, () => pantry.remove(item.id)); await refresh();
+    } catch (err) { fail(err); }
+  };
+};
+
+/* ---------- Pantry: list ---------- */
+const fold = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae');   // "creme" finds "Crème"
+const byText = (a, b) => String(a).localeCompare(String(b), 'fr', { sensitivity: 'base', numeric: true });
+const plural = (n, w) => `${n} ${w}${n < 2 ? '' : 's'}`;
+const totals = async () => {
+  const items = await pantry.list(), out = items.filter(x => !x.quantity).length;
+  $('total').textContent = items.length ? `${plural(items.length, 'produit')}, ${plural(items.reduce((s, x) => s + x.quantity, 0), 'unité')}${out ? `, ${plural(out, 'épuisé')}` : ''}` : 'Aucun produit pour l’instant';
+};
+const fillCategories = async () => {
+  const items = await pantry.list();
+  $('cats').innerHTML = [...new Set([...CATEGORIES.map(c => c[0]), 'Hygiène et beauté', 'Alimentation animale', 'Maison', 'Autres', ...items.map(x => x.category)])].map(c => `<option value="${esc(c)}">`).join('');
+};
+const drawList = async () => {
+  const all = await pantry.list();
+  await totals();
+  $('filters').hidden = !all.length;
+  const used = [...new Set(all.map(x => x.category))].sort(byText), chosen = $('fCat').value;
+  $('fCat').innerHTML = '<option value="">Toutes</option>' + used.map(c => `<option value="${esc(c)}">${esc(c)} (${all.filter(x => x.category === c).length})</option>`).join('');
+  $('fCat').value = used.includes(chosen) ? chosen : '';
+  if (!all.length) { $('items').innerHTML = '<div class="empty"><h2>Votre garde-manger est vide</h2><p>Scannez un code-barres pour ajouter votre premier produit. Sans code-barres, ajoutez-le à la main.</p></div>'; return; }
+
+  const words = fold($('fName').value).split(/\s+/).filter(Boolean), cat = $('fCat').value, qty = $('fQty').value;
+  const [key, dir] = $('sort').value.split(':');
+  const list = all.filter(x => words.every(w => fold(x.name + ' ' + x.brand).includes(w)) && (!cat || x.category === cat)
+      && (!qty || (qty === 'in' ? x.quantity > 0 : qty === 'low' ? x.quantity === 1 || x.quantity === 2 : !x.quantity)))
+    .sort((a, b) => (key === 'quantity' ? a.quantity - b.quantity : byText(a[key], b[key])) * dir || byText(a.name, b.name));
+  if (!list.length) { $('items').innerHTML = '<div class="empty"><h3>Aucun produit ne correspond</h3><button class="ghost" type="button" id="reset">Effacer les filtres</button></div>'; $('reset').onclick = () => { $('fName').value = $('fCat').value = $('fQty').value = ''; drawList().catch(fail); }; return; }
+
+  const grouped = key === 'category';
+  const row = x => `<li class="item"><span class="pic">${/^https:\/\//.test(x.image) ? `<img src="${esc(x.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc(x.name[0]?.toUpperCase())}</span>
+    <span class="txt"><b>${x.code ? `<a href="#${esc(x.code)}">${esc(x.name)}</a>` : esc(x.name)}</b><small>${esc([x.brand, x.size].filter(Boolean).join(', '))}</small>${grouped ? '' : `<small>${esc(x.category)}</small>`}<small class="none"${x.quantity ? ' hidden' : ''}>Épuisé</small></span>
+    ${stepper(x)}<button class="plain edit" type="button" data-edit="${esc(x.id)}" aria-label="Modifier : ${esc(x.name)}">Modifier</button></li>`;
+  const groups = grouped ? [...new Set(list.map(x => x.category))].map(c => [c, list.filter(x => x.category === c)]) : [['', list]];
+  $('items').innerHTML = groups.map(([c, xs]) => `${c ? `<h2>${esc(c)}<span>${plural(xs.length, 'produit')}</span></h2>` : ''}<ul>${xs.map(row).join('')}</ul>`).join('');
+  $('items').querySelectorAll('img').forEach(i => { i.onerror = () => i.remove(); });
+};
+const refresh = async () => { await drawList(); if (shown) await showStock(shown.code, shown.product); };
+$('fName').oninput = $('fCat').onchange = $('fQty').onchange = () => drawList().catch(fail);
+$('sort').value = store.get('sort', 'category:1'); if (!$('sort').value) $('sort').value = 'category:1';
+$('sort').onchange = () => { store.set('sort', $('sort').value); drawList().catch(fail); };
+pantry.onChange(() => refresh().catch(fail));
+
+/* ---------- Pantry: add by hand, edit, remove ---------- */
+let editing = null;
+const openDialog = async item => {
+  await fillCategories(); editing = item;
+  $('dlgTitle').textContent = item ? 'Modifier le produit' : 'Ajouter à la main';
+  $('dName').value = item?.name ?? ''; $('dBrand').value = item?.brand ?? ''; $('dSize').value = item?.size ?? '';
+  $('dCat').value = item?.category ?? ''; $('dQty').value = item?.quantity ?? 1; $('dRemove').hidden = !item;
+  $('dlg').showModal();
+};
+document.addEventListener('click', async e => { const b = e.target.closest('[data-edit]'); if (b) try { const x = await pantry.get(b.dataset.edit); if (x) await openDialog(x); else await refresh(); } catch (err) { fail(err); } });
+$('byHand').onclick = () => openDialog(null).catch(fail);
+$('dCancel').onclick = () => $('dlg').close();
+$('dlgForm').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('dName').value.trim(); if (!name) { $('dName').value = ''; $('dName').reportValidity(); return; }
+  try { await pantry.save({ ...editing, name, brand: $('dBrand').value.trim(), size: $('dSize').value.trim(), category: $('dCat').value.trim() || 'Autres', quantity: $('dQty').value }); $('dlg').close(); await refresh(); }
+  catch (err) { $('dlg').close(); fail(err); }
+};
+$('dRemove').onclick = async () => {
+  const old = editing; $('dlg').close();
+  try { await pantry.remove(old.id); await refresh(); toast(`Retiré : ${old.name}`, () => pantry.save(old)); } catch (err) { fail(err); }
+};
+
+/* ---------- Start: #pantry, #scan or #<barcode> ---------- */
+$('form').onsubmit = e => { e.preventDefault(); stop(); lookup($('code').value); };
+const route = () => {
+  const h = location.hash.slice(1), isCode = /^\d{8,14}$/.test(h), scan = isCode || h === 'scan';
+  stop(); current++; shown = null; say('');
+  $('scanView').hidden = !scan; $('pantryView').hidden = scan;
+  $('navScan').ariaCurrent = scan ? 'page' : null; $('navPantry').ariaCurrent = scan ? null : 'page';
+  scrollTo(0, 0);
+  if (isCode) lookup(h);
+  else if (scan) { $('code').value = ''; $('out').innerHTML = ''; }
+  else drawList().catch(e => { $('items').textContent = e.message; });
+};
+addEventListener('hashchange', route);
+$('scanNew').onclick = () => { history.pushState(null, '', '#scan'); route(); start(); };
+try { localStorage.removeItem('products'); } catch {}   // cache of the English version
+draw(EXAMPLE); showRecent(); route();
+navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear the pantry when space is short
+}
+</script>
+</body>
+</html>
