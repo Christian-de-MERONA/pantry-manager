@@ -214,6 +214,19 @@ dialog .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
   <div class="two"><label class="field">Catégorie<input id="dCat" list="cats" maxlength="60" autocomplete="off"></label><label class="field">Quantité<input id="dQty" type="number" min="0" max="9999" step="1" required></label></div>
   <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="dCancel">Annuler</button><button class="plain" type="button" id="dRemove">Retirer du garde-manger</button></div>
 </form></dialog>
+<style>
+#cmpDlg fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0 0;display:grid;gap:4px}#cmpDlg legend{float:left;font-weight:700;margin-bottom:2px}#cmpDlg legend+*{clear:both}
+#cmpDlg fieldset label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer;overflow-wrap:anywhere}
+#cmpDlg [type=radio]{width:22px;height:22px;flex:none;accent-color:var(--ink);margin:0}#cmpDlg small{display:block;font-size:13px;color:var(--soft);line-height:1.3}
+#cmpDlg [type=text]{font:inherit;width:100%;min-height:46px;padding:0 12px;border:1px solid var(--soft);border-radius:6px;background:var(--bg);color:var(--ink)}
+</style>
+<dialog id="cmpDlg" aria-labelledby="cmpTitle"><form id="cmpForm" method="dialog">
+  <h3 id="cmpTitle" style="margin:0">Informations différentes</h3>
+  <p style="margin:0">Ce produit est déjà dans votre garde-manger, mais Open Food Facts indique autre chose. Choisissez ce qu’il faut garder, ou corrigez le texte.</p>
+  <div class="acts"><button class="plain" type="button" data-all="0">Tout garder</button><button class="plain" type="button" data-all="1">Tout remplacer</button></div>
+  <div id="cmpFields" style="display:grid;gap:14px"></div>
+  <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="cmpLater">Plus tard</button></div>
+</form></dialog>
 <dialog id="kitDlg" aria-labelledby="kitTitle"><form id="kitForm" method="dialog">
   <h3 id="kitTitle"></h3>
   <label class="field">Nom<input id="kName" required maxlength="120" autocomplete="off"></label>
@@ -368,6 +381,8 @@ const Barcode = (() => {
      id        UUID made on the device, so it can become the primary key
      code      barcode as text (leading zeros matter), or null if added by hand; unique when set
      quantity  whole number of packs, never below 0
+     info      what Open Food Facts said when the details were last accepted or compared,
+               so the same differences are not asked about twice; missing if never compared
      dates     ISO 8601, UTC                                                                  */
 // Category names saved by the earlier English version, converted when read
 const RENAMED = new Map(Object.entries({
@@ -418,7 +433,7 @@ const createLocalPantry = (KEY = 'pantry') => {
     if (!name || !isFinite(x.quantity ?? 0)) return null;
     const now = new Date().toISOString(), createdAt = date(x.createdAt) ?? now;
     return { id: /^[\w-]{1,64}$/.test(x.id) ? String(x.id) : uuid(), code: Barcode.valid(code) ? code : null, name, brand: text(x.brand, 80), size: text(x.size, 40), category: RENAMED.get(category) ?? category,
-      quantity: count(x.quantity), image: /^https:\/\//.test(image) ? image : '', createdAt, updatedAt: date(x.updatedAt) ?? createdAt };
+      quantity: count(x.quantity), ...(text(x.info, 400) && { info: text(x.info, 400) }), image: /^https:\/\//.test(image) ? image : '', createdAt, updatedAt: date(x.updatedAt) ?? createdAt };
   };
   return {
     clean,
@@ -639,7 +654,7 @@ const getProduct = async code => {
 };
 
 let current = 0;
-const lookup = async raw => {
+const lookup = async (raw, scanned = false) => {   // scanned: camera, photo or typed digits
   const code = Barcode.normalise(String(raw).replace(/\D/g, ''));
   $('code').value = code || raw;
   if (!Barcode.valid(code)) { say(/^(\d{8}|\d{12,14})$/.test(code) ? 'La clé de contrôle ne correspond pas. Un des chiffres est sans doute faux.' : 'Saisissez les 8, 12 ou 13 chiffres imprimés sous les barres.'); return; }
@@ -653,6 +668,7 @@ const lookup = async raw => {
     say('');
     if (product) { render(product, code); remember(code, product); } else missing(code);
     await showStock(code, product);
+    if (scanned && mine === current) await checkInfo(code, product);
   } catch (e) {
     if (mine !== current) return;
     say(e.message); $('out').innerHTML = '<div id="stock"></div>'; showStock(code, null).catch(() => {});   // still possible to add it by hand
@@ -660,7 +676,8 @@ const lookup = async raw => {
 };
 
 /* ---------- Result ---------- */
-const nameOf = p => p.product_name_fr || p.product_name || p.generic_name_fr || p.generic_name || 'Produit sans nom';
+const NO_NAME = 'Produit sans nom';
+const nameOf = p => p.product_name_fr || p.product_name || p.generic_name_fr || p.generic_name || NO_NAME;
 const COLORS = { a:['#00803d','#fff'], b:['#85bb2f','#111'], c:['#fecb02','#111'], d:['#ee8100','#111'], e:['#d9230f','#fff'] };
 const scale = (items, on, color) => `<ol class="grade">${items.map(i => `<li${String(i) === String(on) ? ` aria-current="true"${color ? ` style="--g:${color[0]};--gi:${color[1]}"` : ''}` : ''}>${String(i).toUpperCase()}</li>`).join('')}</ol>`;
 const NOVA = { 1:'peu ou pas transformé', 2:'ingrédient culinaire transformé', 3:'transformé', 4:'ultra-transformé' };
@@ -730,7 +747,7 @@ const readFile = async file => {
     img.src = url; await img.decode();
     let code = null;
     for (const max of [1600, 900, 3000]) { code = await read(img, img.naturalWidth, img.naturalHeight, max); if (code) break; }
-    if (code) lookup(code); else say('Aucun code-barres trouvé. Essayez une photo plus nette et plus proche, ou saisissez les chiffres.');
+    if (code) lookup(code, true); else say('Aucun code-barres trouvé. Essayez une photo plus nette et plus proche, ou saisissez les chiffres.');
   } catch { say('Ce fichier n’a pas pu être ouvert comme image.'); }
   URL.revokeObjectURL(url);
 };
@@ -765,7 +782,7 @@ const start = async () => {
         const tilt = [[0, 90], [12, -12], [25, -25], [45, -45]][frame++ % 4];
         const code = await read(video, video.videoWidth, video.videoHeight, 1280, frame % 2 ? [0, 90] : tilt);
         if (mine !== session) return;
-        if (code && !$('quick').checked) { navigator.vibrate?.(80); stop(); lookup(code); return; }
+        if (code && !$('quick').checked) { navigator.vibrate?.(80); stop(); lookup(code, true); return; }
         if (code) {
           // The same pack only counts again after 3 seconds out of view
           if (code !== seen.code || Date.now() - seen.at > 3000) { navigator.vibrate?.(80); if (!await quickAdd(code, mine)) return; }
@@ -791,6 +808,12 @@ const quickAdd = async (raw, mine) => {
     if (!item && !product) { stop(); lookup(code); return false; }
     item = await pantry.add(item || toItem(code, product), 1);
     say(`${item.name} : ${item.quantity} dans le garde-manger. Scannez le suivant.`);
+    if (!product && !item.info && navigator.onLine) {
+      const found = await Promise.race([getProduct(code).catch(() => null), new Promise(r => setTimeout(r, 4000))]);
+      if (mine !== session) return false;
+      if (found) await checkInfo(code, found);
+      if (mine !== session) return false;
+    }
     toast(`1 ajouté : ${item.name}`, () => item.quantity === 1 && product ? pantry.remove(item.id) : pantry.adjust(item.id, -1));
   } catch (e) {
     if (mine !== session) return false;
@@ -806,7 +829,10 @@ $('stop').onclick = () => { stop(); say(''); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && stream) { stop(); say(''); } });
 
 /* ---------- Pantry: shared pieces ---------- */
-const toItem = (code, p) => ({ code, name: nameOf(p), brand: p.brands || '', size: p.quantity || '', category: categoryOf(p), image: /^https:\/\//.test(p.image_front_url || '') ? p.image_front_url : '' });
+const toItem = (code, p) => {
+  const x = { code, name: nameOf(p), brand: p.brands || '', size: p.quantity || '', category: categoryOf(p), image: /^https:\/\//.test(p.image_front_url || '') ? p.image_front_url : '' };
+  return { ...x, info: JSON.stringify([x.name, x.brand, x.size, x.category]).slice(0, 400) };
+};
 const stepper = x => `<span class="step" data-id="${esc(x.id)}"><button type="button" data-d="-1" aria-label="Retirer 1 : ${esc(x.name)}"${x.quantity ? '' : ' disabled'}>−</button><input type="number" min="0" max="9999" step="1" inputmode="numeric" value="${+x.quantity}" aria-label="Quantité : ${esc(x.name)}"><button type="button" data-d="1" aria-label="Ajouter 1 : ${esc(x.name)}">+</button></span>`;
 const fail = e => toast(e.message);
 let toastTimer;
@@ -838,6 +864,55 @@ document.addEventListener('change', async e => {
   } catch (err) { fail(err); }
 });
 
+/* ---------- Pantry: saved details against Open Food Facts ---------- */
+const INFO = [['name', 'Nom', 120], ['brand', 'Marque', 80], ['size', 'Format', 40], ['category', 'Catégorie', 60]];
+// Fields where the database has something different to offer. Blanks are never offered.
+const differences = (x, n) => INFO.filter(([k]) => n[k] && n[k].trim() !== (x[k] || '').trim() && !(k === 'name' && n[k] === NO_NAME) && !(k === 'category' && n[k] === 'Autres'));
+
+// Resolves when the dialog is closed, with true if something was saved
+const compare = async (x, n) => {
+  const fields = differences(x, n);
+  if (!fields.length || $('cmpDlg').open) return false;
+  await fillCategories();
+  // Never compared before (added by hand or offline): suggest the database. Otherwise suggest no change.
+  const first = k => !x.info || !x[k] ? 1 : 0;
+  $('cmpFields').innerHTML = fields.map(([k, label, max]) => `<fieldset data-f="${k}"><legend>${label}</legend>
+    ${[['Actuel', x[k]], ['Open Food Facts', n[k]]].map(([from, v], i) => `<label><input type="radio" name="c-${k}" value="${i}"${first(k) === i ? ' checked' : ''}><span><small>${from}</small>${v ? esc(v) : '<i>vide</i>'}</span></label>`).join('')}
+    <label style="display:block"><small>Valeur enregistrée, modifiable</small><input type="text" maxlength="${max}" autocomplete="off"${k === 'category' ? ' list="cats"' : ''}${k === 'name' ? ' required' : ''} value="${esc(first(k) ? n[k] : x[k])}"></label></fieldset>`).join('');
+  const values = k => [x[k] || '', n[k]], box = el => el.closest('[data-f]');
+  const pick = (el, i) => { el.querySelectorAll('[type=radio]')[i].checked = true; el.querySelector('[type=text]').value = values(el.dataset.f)[i]; };
+  $('cmpFields').onchange = e => { if (e.target.type === 'radio') pick(box(e.target), +e.target.value); };
+  $('cmpFields').oninput = e => { if (e.target.type === 'text') box(e.target).querySelectorAll('[type=radio]').forEach((o, i) => { o.checked = values(box(e.target).dataset.f)[i] === e.target.value; }); };
+  $('cmpForm').querySelectorAll('[data-all]').forEach(b => { b.onclick = () => $('cmpFields').querySelectorAll('[data-f]').forEach(el => pick(el, +b.dataset.all)); });
+  $('cmpLater').onclick = () => $('cmpDlg').close();
+  return new Promise(done => {
+    let saved = false;
+    $('cmpForm').onsubmit = async e => {
+      e.preventDefault();
+      const chosen = Object.fromEntries([...$('cmpFields').querySelectorAll('[data-f]')].map(el => [el.dataset.f, el.querySelector('[type=text]').value.trim()]));
+      if (chosen.name === '') { const i = $('cmpFields').querySelector('[data-f=name] [type=text]'); i.value = ''; i.reportValidity(); return; }
+      if (chosen.category === '') chosen.category = 'Autres';
+      try {
+        const now = await pantry.get(x.id); if (!now) throw Error('Ce produit n’est plus dans le garde-manger.');
+        await pantry.save({ ...now, ...chosen, image: n.image || now.image, info: n.info });
+        saved = true;
+        toast(`Informations enregistrées : ${chosen.name ?? now.name}`, async () => { const y = await pantry.get(now.id); if (y) await pantry.save({ ...now, quantity: y.quantity }); });
+      } catch (err) { fail(err); }
+      $('cmpDlg').close();
+    };
+    $('cmpDlg').onclose = async () => { if (saved) await refresh().catch(fail); done(saved); };
+    $('cmpDlg').showModal();
+  });
+};
+// After a scan: asks only about details that were not compared yet
+const checkInfo = async (code, product) => {
+  const x = await pantry.findByCode(code); if (!x || !product) return;
+  const n = toItem(code, product);
+  if (x.info === n.info) return;
+  if (differences(x, n).length) await compare(x, n);
+  else await pantry.save({ ...x, image: n.image || x.image, info: n.info });
+};
+
 /* ---------- Pantry: panel on a product page ---------- */
 let shown = null;
 const showStock = async (code, product) => {
@@ -845,11 +920,13 @@ const showStock = async (code, product) => {
   const x = await pantry.findByCode(code), el = $('stock');
   if (!el || shown.code !== code) return;
   await fillCategories();
+  const differs = x && product && differences(x, toItem(code, product)).length > 0;
   el.innerHTML = x
-    ? `<div class="stock"><h3>Dans votre garde-manger${product ? '' : ' : ' + esc(x.name)}</h3>${stepper(x)}<button class="ghost" type="button" data-edit="${esc(x.id)}">Modifier</button></div>`
+    ? `<div class="stock"><h3>Dans votre garde-manger${product ? '' : ' : ' + esc(x.name)}</h3>${stepper(x)}<button class="ghost" type="button" data-edit="${esc(x.id)}">Modifier</button>${differs ? `<button class="ghost" type="button" id="cmpOpen">Comparer les informations</button><small style="flex:1 0 100%">Enregistré sous : ${esc([x.name, x.brand, x.size, x.category].filter(Boolean).join(', '))}</small>` : ''}</div>`
     : `<form class="stock"><h3>Ajouter au garde-manger</h3>${product ? '' : '<label class="field">Nom<input id="sName" required maxlength="120" autocomplete="off"></label>'}
        <label class="field">Catégorie<input id="sCat" list="cats" maxlength="60" autocomplete="off" value="${esc(product ? categoryOf(product) : '')}"></label>
        <label class="field" style="flex:0 1 96px">Quantité<input id="sQty" type="number" min="1" max="9999" step="1" value="1" required></label><button class="go">Ajouter</button></form>`;
+  if (differs) $('cmpOpen').onclick = async () => { try { const y = await pantry.findByCode(code); if (y) await compare(y, toItem(code, product)); } catch (e) { fail(e); } };
   const form = el.querySelector('form');
   if (form) form.onsubmit = async e => {
     e.preventDefault();
@@ -1069,7 +1146,7 @@ $('kReset').onclick = async () => {
 };
 
 /* ---------- Start: #pantry, #scan, #kit or #<barcode> ---------- */
-$('form').onsubmit = e => { e.preventDefault(); stop(); lookup($('code').value); };
+$('form').onsubmit = e => { e.preventDefault(); stop(); lookup($('code').value, true); };
 const route = () => {
   const h = location.hash.slice(1), isCode = /^\d{8,14}$/.test(h), scan = isCode || h === 'scan', inKit = h === 'kit';
   stop(); current++; shown = null; say('');
