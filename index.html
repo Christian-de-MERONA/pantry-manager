@@ -1159,7 +1159,15 @@ const route = () => {
   else drawList().catch(e => { $('items').textContent = e.message; });
 };
 addEventListener('hashchange', route);
-$('scanNew').onclick = () => { history.pushState(null, '', '#scan'); route(); start(); };
+// Installed app: moving between views replaces the history entry instead of adding one,
+// so Android's Back button leaves the app. In a browser tab, Back keeps working as usual.
+const installed = () => matchMedia('(display-mode: standalone)').matches;
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[href^="#"]'); if (!a || !installed()) return;
+  e.preventDefault();
+  if (a.hash !== location.hash) { history.replaceState(null, '', a.hash); route(); }
+});
+$('scanNew').onclick = () => { history[installed() ? 'replaceState' : 'pushState'](null, '', '#scan'); route(); start(); };
 try { localStorage.removeItem('products'); } catch {}   // cache of the English version
 draw(EXAMPLE); showRecent(); route();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});   // opens without a network
