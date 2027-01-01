@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stock du garde-manger</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#111111">
 <meta name="description" content="Suivez le contenu de votre garde-manger : scannez un code-barres pour ajouter un produit, puis triez, filtrez et ajustez les quantités.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#111,#f3f3f0);--soft:light-dark(#5c5c58,#b0b0a8);--line:light-dark(#dcdcd6,#383834);--yellow:#ffd500;--red:#d9121f;--alert:light-dark(#b30d18,#ff8a8f)}
@@ -77,8 +80,9 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
       <label class="field">Trier par<select id="sort"><option value="category:1">Catégorie, A à Z</option><option value="category:-1">Catégorie, Z à A</option><option value="name:1">Nom, A à Z</option><option value="name:-1">Nom, Z à A</option><option value="quantity:1">Quantité croissante</option><option value="quantity:-1">Quantité décroissante</option><option value="createdAt:-1">Ajouts récents</option></select></label>
     </div>
     <div id="items"></div>
-    <section class="backup"><h3>Sauvegarde</h3><p>La liste n’existe que dans ce navigateur. Exportez-la pour la conserver ou la transférer sur un autre appareil. Le kit de crise n’est pas inclus dans l’export.</p>
+    <section class="backup"><h3>Sauvegarde</h3><p>Le garde-manger et le kit de crise n’existent que sur cet appareil. Exportez-les pour les conserver ou les transférer ailleurs.</p>
       <button id="export" class="ghost" type="button">Exporter en JSON</button><button id="import" class="ghost" type="button">Importer un fichier JSON</button><input id="importFile" type="file" accept=".json,application/json" hidden></section>
+    <section class="backup" id="install" hidden><h3>Utiliser hors connexion</h3><p>Installez l’application sur l’écran d’accueil pour l’ouvrir même sans réseau.</p><button id="installGo" class="go" type="button">Installer l’application</button></section>
   </div>
 </div>
 
@@ -116,7 +120,7 @@ button.plain{background:none;border:0;color:inherit;text-decoration:underline;pa
     <div class="ktools"><label><input id="kOnly" type="checkbox"> Afficher seulement ce qui manque</label><button id="kAdd" class="go" type="button">Ajouter un article</button></div>
     <div id="kitList"></div>
     <details id="kitOff"><summary></summary><ul></ul></details>
-    <p class="knote">La quantité d’eau (2 litres par personne et par jour) vient des consignes. Elles ne chiffrent pas les autres articles : les quantités affichées sont des suggestions, à adapter à votre foyer avec « Modifier ». Les quantités disponibles se saisissent à la main et ne sont pas liées au garde-manger.</p>
+    <p class="knote">La quantité d’eau (2 litres par personne et par jour) vient des consignes. Elles ne chiffrent pas les autres articles : les quantités affichées sont des suggestions, à adapter à votre foyer avec « Modifier ». Les quantités disponibles se saisissent à la main et ne sont pas liées au garde-manger. La sauvegarde du kit se trouve en bas de l’onglet Garde-manger.</p>
   </div>
 </div>
 
@@ -220,9 +224,9 @@ dialog .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
   <div class="acts"><button class="go">Enregistrer</button><button class="ghost" type="button" id="kCancel">Annuler</button><button class="plain" type="button" id="kReset">Rétablir les valeurs d’origine</button></div>
 </form></dialog>
 <dialog id="impDlg" aria-labelledby="impTitle"><form method="dialog">
-  <h3 id="impTitle">Importer un garde-manger</h3><p id="impText" style="margin:0"></p>
-  <p style="margin:0"><b>Fusionner</b> ajoute les nouveaux produits. Pour ceux présents des deux côtés, la version modifiée le plus récemment est gardée ; les quantités ne sont pas additionnées.</p>
-  <p style="margin:0"><b>Tout remplacer</b> efface la liste actuelle et garde uniquement celle du fichier.</p>
+  <h3 id="impTitle">Importer une sauvegarde</h3><p id="impText" style="margin:0"></p>
+  <p style="margin:0"><b>Fusionner</b> ajoute ce qui est nouveau. Pour les produits et articles présents des deux côtés, la version modifiée le plus récemment est gardée ; les quantités ne sont pas additionnées.</p>
+  <p style="margin:0"><b>Tout remplacer</b> efface les données actuelles et garde uniquement celles du fichier.</p>
   <div class="acts"><button class="go" value="merge">Fusionner</button><button class="ghost" value="replace">Tout remplacer</button><button class="plain" value="">Annuler</button></div>
 </form></dialog>
 <datalist id="cats"></datalist>
@@ -386,6 +390,9 @@ const RENAMED = new Map(Object.entries({
   'Household': 'Maison',
   'Other': 'Autres'
 }));
+// Checks used on values that come from an imported file
+const text = (v, max) => typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '';
+const date = v => typeof v === 'string' && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
 const createLocalPantry = (KEY = 'pantry') => {
   const uuid = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
   const count = q => Math.min(9999, Math.max(0, Math.round(+q) || 0));
@@ -407,8 +414,6 @@ const createLocalPantry = (KEY = 'pantry') => {
   };
   // Checks an item from a file. Returns null when it cannot be used.
   const clean = x => {
-    const text = (v, max) => typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '';
-    const date = v => typeof v === 'string' && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
     const name = text(x?.name, 120), code = Barcode.normalise(text(x?.code, 20)), category = text(x?.category, 60) || 'Autres', image = text(x?.image, 500);
     if (!name || !isFinite(x.quantity ?? 0)) return null;
     const now = new Date().toISOString(), createdAt = date(x.createdAt) ?? now;
@@ -449,6 +454,7 @@ const pantry = createLocalPantry();
      active     false when it is not in the list (removed from the list, or only offered as an optional item)
    Only the differences from KIT are stored, so this list can be corrected later
    without touching what people entered. Never reuse or rename an id.                       */
+const KIT_DAYS = [...Array.from({ length: 14 }, (_, i) => i + 1), 21, 30], KIT_PEOPLE = Array.from({ length: 12 }, (_, i) => i + 1);
 const KIT_SECTIONS = ['Eau et alimentation', 'Santé et hygiène', 'Énergie, lumière et communication', 'Autres'];
 const KIT = [
   // id, section, name, rate, per, unit, note, optional
@@ -504,9 +510,41 @@ const createLocalKit = (KEY = 'kit') => {
   };
   return {
     async get() { const d = read(); return { days: d.days, people: d.people, items: all(d) }; },
-    async saveSettings({ days, people }) { write({ ...read(), days, people }); },
+    async saveSettings({ days, people }) { write({ ...read(), days, people, updatedAt: new Date().toISOString() }); },
     async saveItem(item) { return put(read(), item.id ? item : { note: '', ...item, id: 'c-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), custom: true }); },
     async adjust(id, delta) { const d = read(), x = all(d).find(x => x.id === id); if (!x) throw Error('Cet article n’est plus dans le kit.'); return put(d, { ...x, have: x.have + delta }); },
+    // Backup: what is stored, or null if the kit was never changed
+    async exportData() { return localStorage.getItem(KEY) ? read() : null; },
+    // Same rule as the pantry: when merging, the most recent version of each item wins
+    async importData(data, replace = false) {
+      if (replace) { if (data) write(data); else localStorage.removeItem(KEY); return; }
+      const untouched = !localStorage.getItem(KEY), d = read(), time = x => Date.parse(x?.updatedAt) || 0;
+      if (untouched || time(data) > time(d)) Object.assign(d, { days: data.days, people: data.people, updatedAt: data.updatedAt });
+      for (const [id, x] of Object.entries(data.items)) if (!d.items[id] || time(x) > time(d.items[id])) d.items[id] = x;
+      write(d);
+    },
+    // Checks the kit of a file. Returns null when there is none.
+    clean(k) {
+      if (!k || typeof k !== 'object' || !k.items || typeof k.items !== 'object') return null;
+      const items = {};
+      for (const [id, x] of Object.entries(k.items)) {
+        const known = KIT.some(y => y.id === id);
+        if (!x || typeof x !== 'object' || !(known || x.custom === true && /^c-[\w-]{1,60}$/.test(id))) continue;
+        const ok = {};
+        if (text(x.name, 120)) ok.name = text(x.name, 120);
+        if (KIT_SECTIONS.includes(x.section)) ok.section = x.section;
+        if (typeof x.note === 'string') ok.note = text(x.note, 200);
+        if (typeof x.unit === 'string') ok.unit = text(x.unit, 30);
+        if (+x.rate > 0 && +x.rate <= 9999) ok.rate = +x.rate;
+        if (['fixed', 'person', 'day', 'both'].includes(x.per)) ok.per = x.per;
+        if (x.have !== undefined) ok.have = have(x.have);
+        if (typeof x.active === 'boolean') ok.active = x.active;
+        ok.updatedAt = date(x.updatedAt) ?? new Date().toISOString();
+        if (known) items[id] = ok;
+        else if (ok.name) items[id] = { section: 'Autres', note: '', unit: '', rate: 1, per: 'fixed', have: 0, active: true, ...ok, id, custom: true };
+      }
+      return { version: 1, days: KIT_DAYS.includes(k.days) ? k.days : 3, people: KIT_PEOPLE.includes(k.people) ? k.people : 1, items, ...(date(k.updatedAt) && { updatedAt: date(k.updatedAt) }) };
+    },
     // For items added by hand. Default items are saved with active: false instead.
     async removeItem(id) { const d = read(); delete d.items[id]; write(d); },
     onChange(fn) { addEventListener('storage', e => { if (e.key === KEY || e.key === null) fn(); }); }
@@ -590,11 +628,12 @@ const fetchProduct = async code => {
   throw lastError;
 };
 
-// Cached for 7 days. Returns null when the database has no entry.
+// Refreshed after 7 days. Returns null when the database has no entry.
 const getProduct = async code => {
   const hit = store.get('products-fr', {})[code];
   if (hit && Date.now() - hit.at < 7 * DAY) return hit.product;
-  const product = await fetchProduct(code);
+  let product;
+  try { product = await fetchProduct(code); } catch (e) { if (hit) return hit.product; throw e; }   // offline: an old copy is better than none
   if (product) store.set('products-fr', Object.fromEntries(Object.entries({ ...store.get('products-fr', {}), [code]: { at: Date.now(), product } }).sort((a, b) => b[1].at - a[1].at).slice(0, 30)));
   return product;
 };
@@ -744,15 +783,20 @@ const start = async () => {
 };
 const quickAdd = async (raw, mine) => {
   const code = Barcode.normalise(raw);
+  let item = null, product = null;
   try {
-    let item = await pantry.findByCode(code), product = null;
+    item = await pantry.findByCode(code);
     if (!item) { say('Recherche de ' + code + '…'); product = await getProduct(code); }
     if (mine !== session) return false;
     if (!item && !product) { stop(); lookup(code); return false; }
     item = await pantry.add(item || toItem(code, product), 1);
     say(`${item.name} : ${item.quantity} dans le garde-manger. Scannez le suivant.`);
     toast(`1 ajouté : ${item.name}`, () => item.quantity === 1 && product ? pantry.remove(item.id) : pantry.adjust(item.id, -1));
-  } catch (e) { say(e.message); }
+  } catch (e) {
+    if (mine !== session) return false;
+    if (!item) { stop(); lookup(code); return false; }   // no network: offer to add it by hand
+    say(e.message);
+  }
   return true;
 };
 $('quick').checked = store.get('quick', false);
@@ -886,9 +930,9 @@ $('dRemove').onclick = async () => {
 /* ---------- Pantry: JSON export and import ---------- */
 $('export').onclick = async () => {
   try {
-    const items = await pantry.list(), d = new Date(), two = n => String(n).padStart(2, '0');
-    if (!items.length) { toast('Rien à exporter : le garde-manger est vide.'); return; }
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'pantry-manager', version: 1, exportedAt: d.toISOString(), items }, null, 2)], { type: 'application/json' }));
+    const items = await pantry.list(), kitData = await kit.exportData(), d = new Date(), two = n => String(n).padStart(2, '0');
+    if (!items.length && !kitData) { toast('Rien à exporter : le garde-manger est vide et le kit n’a pas été modifié.'); return; }
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'pantry-manager', version: 1, exportedAt: d.toISOString(), items, ...(kitData && { kit: kitData }) }, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url; a.download = `garde-manger-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.json`;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -900,23 +944,26 @@ const readBackup = async file => {
   if (d?.version > 1) throw Error('Ce fichier vient d’une version plus récente du site.');
   const raw = Array.isArray(d) ? d : d?.items;
   if (!Array.isArray(raw)) throw Error('Ce fichier n’est pas un export du garde-manger.');
-  const items = raw.map(pantry.clean).filter(Boolean);
-  if (!items.length) throw Error('Ce fichier ne contient aucun produit utilisable.');
-  return { items, skipped: raw.length - items.length };
+  const items = raw.map(pantry.clean).filter(Boolean), kitData = kit.clean(d.kit);
+  if (!items.length && !kitData) throw Error('Ce fichier ne contient aucun produit utilisable.');
+  return { items, kitData, skipped: raw.length - items.length };
 };
-const importBackup = async ({ items, skipped }, replace) => {
-  const before = await pantry.list();
-  await pantry.importAll(items, replace); await refresh();
-  toast(`Import terminé : ${plural((await pantry.list()).length, 'produit')} dans le garde-manger${skipped ? `, ${plural(skipped, 'ligne')} ${skipped < 2 ? 'ignorée' : 'ignorées'}` : ''}`, () => pantry.importAll(before, true));
+const importBackup = async ({ items, kitData, skipped }, replace) => {
+  const before = await pantry.list(), kitBefore = await kit.exportData();
+  const restore = async () => { await pantry.importAll(before, true); await kit.importData(kitBefore, true); };
+  try { await pantry.importAll(items, replace); if (kitData) await kit.importData(kitData, replace); }
+  catch (e) { await restore().catch(() => {}); throw e; }   // all or nothing
+  await refresh();
+  toast(`Import terminé : ${plural((await pantry.list()).length, 'produit')} dans le garde-manger${kitData ? ', kit de crise importé' : ''}${skipped ? `, ${plural(skipped, 'ligne')} ${skipped < 2 ? 'ignorée' : 'ignorées'}` : ''}`, restore);
 };
 $('import').onclick = () => $('importFile').click();
 $('importFile').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   try {
     const data = await readBackup(file), here = await pantry.list();
-    if (!here.length) { await importBackup(data, true); return; }
+    if (!here.length && !await kit.exportData()) { await importBackup(data, true); return; }
     const known = data.items.filter(x => here.some(y => y.id === x.id || (x.code && y.code === x.code))).length;
-    $('impText').textContent = `Le fichier contient ${plural(data.items.length, 'produit')}, dont ${known} déjà dans votre garde-manger (${plural(here.length, 'produit')} actuellement).${data.skipped ? ` ${plural(data.skipped, 'ligne')} illisible${data.skipped < 2 ? '' : 's'} sera ignorée.` : ''}`.replace(/s sera ignorée/, 's seront ignorées');
+    $('impText').textContent = `Le fichier contient ${plural(data.items.length, 'produit')}, dont ${known} déjà dans votre garde-manger (${plural(here.length, 'produit')} actuellement). ${data.kitData ? 'Il contient aussi un kit de crise.' : 'Il ne contient pas de kit de crise : le vôtre ne changera pas.'}${data.skipped ? ` ${plural(data.skipped, 'ligne')} illisible${data.skipped < 2 ? '' : 's'} sera ignorée.` : ''}`.replace(/s sera ignorée/, 's seront ignorées');
     $('impDlg').returnValue = '';
     $('impDlg').onclose = () => { const how = $('impDlg').returnValue; if (how) importBackup(data, how === 'replace').catch(fail); };
     $('impDlg').showModal();
@@ -987,8 +1034,8 @@ $('kitList').onchange = async e => {
   const li = e.target.closest('[data-need]'); if (!li) return;
   try { const x = await kitItem(li.dataset.need); if (x) await kitUpdated(e.target.value.trim() === '' ? x : await kit.saveItem({ ...x, have: e.target.value })); } catch (err) { fail(err); }
 };
-$('kPeople').innerHTML = Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}">${plural(i + 1, 'personne')}</option>`).join('');
-$('kDays').innerHTML = [...Array.from({ length: 14 }, (_, i) => i + 1), 21, 30].map(n => `<option value="${n}">${plural(n, 'jour')}</option>`).join('');
+$('kPeople').innerHTML = KIT_PEOPLE.map(n => `<option value="${n}">${plural(n, 'personne')}</option>`).join('');
+$('kDays').innerHTML = KIT_DAYS.map(n => `<option value="${n}">${plural(n, 'jour')}</option>`).join('');
 $('kPeople').onchange = $('kDays').onchange = async () => { try { await kit.saveSettings({ days: +$('kDays').value, people: +$('kPeople').value }); await drawKit(); } catch (e) { fail(e); } };
 $('kOnly').checked = store.get('kit-only', false);
 $('kOnly').onchange = () => { store.set('kit-only', $('kOnly').checked); drawKit().catch(fail); };
@@ -1038,6 +1085,12 @@ addEventListener('hashchange', route);
 $('scanNew').onclick = () => { history.pushState(null, '', '#scan'); route(); start(); };
 try { localStorage.removeItem('products'); } catch {}   // cache of the English version
 draw(EXAMPLE); showRecent(); route();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});   // opens without a network
+// Chrome on Android offers the installation through this event
+let installer = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('installGo').onclick = async () => { await installer?.prompt(); installer = null; $('install').hidden = true; };
 navigator.storage?.persist?.().catch(() => {});   // ask the browser not to clear the pantry when space is short
 }
 </script>
